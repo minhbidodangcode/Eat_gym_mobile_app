@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/user_onboarding_model.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 
@@ -901,6 +903,30 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
         final newTdee = (newBmr * multiplier).round();
         profile['bmrKcal'] = newBmr.round();
         profile['tdeeKcal'] = newTdee;
+
+        // Tự động cập nhật lại targetMacros theo TDEE mới và mục tiêu hiện tại
+        final goalStr = (profile['fitnessGoal'] ?? 'maintenance').toString().toLowerCase();
+        NutritionGoal navGoal = NutritionGoal.maintenance;
+        int targetCal = math.max(1200, newTdee);
+        if (goalStr.contains('fat') || goalStr.contains('giảm') || goalStr.contains('cut')) {
+          if (goalStr.contains('tăng') && goalStr.contains('giảm')) {
+            navGoal = NutritionGoal.fatLoss;
+            targetCal = math.max(1200, newTdee - 200);
+          } else {
+            navGoal = NutritionGoal.fatLoss;
+            targetCal = math.max(1200, newTdee - 450);
+          }
+        } else if (goalStr.contains('muscle') || goalStr.contains('tăng') || goalStr.contains('bulk')) {
+          navGoal = NutritionGoal.muscleGain;
+          targetCal = math.max(1500, newTdee + 350);
+        }
+        final macroBreakdown = MacroBreakdown.fromCalories(targetCal, navGoal);
+        profile['targetMacros'] = {
+          'calories': targetCal,
+          'protein': macroBreakdown.proteinGrams,
+          'carbs': macroBreakdown.carbsGrams,
+          'fat': macroBreakdown.fatGrams,
+        };
 
         await ApiService.saveLocalProfile(profile);
         try {

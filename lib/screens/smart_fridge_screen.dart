@@ -3,19 +3,21 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:google_fonts/google_fonts.dart';
 
 import 'package:image_picker/image_picker.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../theme/app_theme.dart';
 
 import '../services/api_service.dart';
 
 import '../services/ai/ai_service_factory.dart';
-
+import '../services/ai/dietary_safety_service.dart';
 import '../services/ai/ingredient_normalizer.dart';
 
 import '../widgets/voice_ingredient_sheet.dart';
@@ -585,202 +587,382 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
   }
 
   void _showEditItemDialog(Map<String, dynamic> item) {
+    final int initQty = (item['quantity'] as num?)?.toInt() ?? 1;
+    final int totalW = (item['weight'] as num?)?.toInt() ?? 150;
+    final int initPortion = (item['gramsPerPortion'] as num?)?.toInt() ??
+        (initQty > 0 ? (totalW / initQty).round().clamp(1, 5000) : 150);
 
-    final weightCtrl = TextEditingController(text: item['weight'].toString());
+    final qtyCtrl = TextEditingController(text: '$initQty');
+    final portionCtrl = TextEditingController(text: '$initPortion');
+    final String unitLabel = (item['unit'] ?? 'g').toString();
 
     String currentComp = item['compartment'] ?? FridgeClassifier.cooler;
 
     showDialog(
-
       context: context,
-
       builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) {
+          final int curQty = (int.tryParse(qtyCtrl.text) ?? 1).clamp(1, 999);
+          final int curPortion = (int.tryParse(portionCtrl.text) ?? 150).clamp(1, 10000);
+          final int previewTotal = curQty * curPortion;
 
-        builder: (context, setDlgState) => AlertDialog(
-
-          backgroundColor: AppColors.surface,
-
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-
-          title: Row(
-
-            children: [
-
-              _buildItemIconWidget(item, size: 28),
-
-              const SizedBox(width: 8),
-
-              Expanded(
-
-                child: Text(item['name'] ?? '', style: AppTypography.titleMedium(color: AppColors.onSurface)),
-
-              ),
-
-            ],
-
-          ),
-
-          content: Column(
-
-            mainAxisSize: MainAxisSize.min,
-
-            crossAxisAlignment: CrossAxisAlignment.start,
-
-            children: [
-
-              TextField(
-
-                controller: weightCtrl,
-
-                keyboardType: TextInputType.number,
-
-                decoration: InputDecoration(
-
-                  labelText: 'Khối lượng (${item['unit'] ?? "g"})',
-
-                  suffixText: item['unit'] ?? 'g',
-
-                  filled: true,
-
-                  fillColor: AppColors.surfaceContainerLow,
-
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-
+          Widget buildCompartmentOption({
+            required String value,
+            required String icon,
+            required String label,
+            required Color activeColor,
+          }) {
+            final isSelected = currentComp == value;
+            return Expanded(
+              child: InkWell(
+                onTap: () => setDlgState(() => currentComp = value),
+                borderRadius: BorderRadius.circular(14),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? activeColor.withValues(alpha: 0.14)
+                        : AppColors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isSelected ? activeColor : AppColors.outlineVariant.withValues(alpha: 0.6),
+                      width: isSelected ? 1.6 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(icon, style: const TextStyle(fontSize: 15)),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                            color: isSelected ? activeColor : AppColors.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-
               ),
+            );
+          }
 
-              const SizedBox(height: 16),
-
-              const Text('Ngăn tủ lưu trữ:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-
-              const SizedBox(height: 8),
-
-              Row(
-
-                children: [
-
-                  Expanded(
-
-                    child: ChoiceChip(
-
-                      label: const Text('❄️ Ngăn đông'),
-
-                      selected: currentComp == FridgeClassifier.freezer,
-
-                      selectedColor: Colors.lightBlue.withValues(alpha: 0.3),
-
-                      onSelected: (val) {
-
-                        if (val) setDlgState(() => currentComp = FridgeClassifier.freezer);
-
-                      },
-
+          return Dialog(
+            backgroundColor: AppColors.surface,
+            surfaceTintColor: AppColors.surface,
+            insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Header
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          alignment: Alignment.center,
+                          child: _buildItemIconWidget(item, size: 28),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item['name'] ?? '',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Chỉnh sửa định lượng & ngăn tủ',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close, size: 20),
+                          color: AppColors.onSurfaceVariant,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 18),
 
-                  ),
-
-                  const SizedBox(width: 8),
-
-                  Expanded(
-
-                    child: ChoiceChip(
-
-                      label: const Text('🍃 Ngăn mát'),
-
-                      selected: currentComp == FridgeClassifier.cooler,
-
-                      selectedColor: AppColors.primary.withValues(alpha: 0.3),
-
-                      onSelected: (val) {
-
-                        if (val) setDlgState(() => currentComp = FridgeClassifier.cooler);
-
-                      },
-
+                    // Số lượng (phần)
+                    Text(
+                      'Số lượng (phần)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        color: AppColors.onSurfaceVariant,
+                      ),
                     ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.5)),
+                      ),
+                      child: Row(
+                        children: [
+                          InkWell(
+                            onTap: () {
+                              final q = (int.tryParse(qtyCtrl.text) ?? 1) - 1;
+                              if (q >= 1) {
+                                setDlgState(() => qtyCtrl.text = '$q');
+                              }
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.6)),
+                              ),
+                              child: const Icon(Icons.remove, size: 20, color: AppColors.onSurface),
+                            ),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: qtyCtrl,
+                              keyboardType: TextInputType.number,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.inter(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.onSurface,
+                              ),
+                              onChanged: (_) => setDlgState(() {}),
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                                suffixText: 'phần',
+                                suffixStyle: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () {
+                              final q = (int.tryParse(qtyCtrl.text) ?? 1) + 1;
+                              setDlgState(() => qtyCtrl.text = '$q');
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: AppColors.primary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(Icons.add, size: 20, color: AppColors.primary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
 
-                  ),
+                    // Lượng gam mỗi phần
+                    Text(
+                      'Lượng gam mỗi phần ($unitLabel)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: portionCtrl,
+                      keyboardType: TextInputType.number,
+                      style: GoogleFonts.inter(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.onSurface,
+                      ),
+                      onChanged: (_) => setDlgState(() {}),
+                      decoration: InputDecoration(
+                        suffixText: unitLabel,
+                        suffixStyle: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                        filled: true,
+                        fillColor: AppColors.surfaceContainerLow,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: AppColors.outlineVariant.withValues(alpha: 0.5)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
 
-                ],
+                    // Tổng khối lượng pill
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.scale_outlined, size: 15, color: AppColors.primary),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Tổng: $previewTotal $unitLabel  •  $curQty × $curPortion$unitLabel',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primary,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
 
+                    // Ngăn tủ lưu trữ
+                    Text(
+                      'Ngăn tủ lưu trữ',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        buildCompartmentOption(
+                          value: FridgeClassifier.freezer,
+                          icon: '❄️',
+                          label: 'Ngăn đông',
+                          activeColor: const Color(0xFF0284C7),
+                        ),
+                        const SizedBox(width: 10),
+                        buildCompartmentOption(
+                          value: FridgeClassifier.cooler,
+                          icon: '🍃',
+                          label: 'Ngăn mát',
+                          activeColor: AppColors.primary,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Action buttons
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: () {
+                            final itemId = item['id'];
+                            setState(() {
+                              _fridgeItems.removeWhere((i) => i['id'] == itemId);
+                              _selectedItemIds.remove(itemId);
+                            });
+                            _saveFridgeItems();
+                            if (itemId != null) {
+                              ApiService.deleteInventoryItem(itemId.toString());
+                            }
+                            Navigator.pop(ctx);
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.fire,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          ),
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          label: const Text('Bỏ khỏi tủ', style: TextStyle(fontWeight: FontWeight.w600)),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.onSurfaceVariant,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          ),
+                          child: const Text('Hủy', style: TextStyle(fontWeight: FontWeight.w600)),
+                        ),
+                        const SizedBox(width: 6),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: AppColors.onPrimary,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: () {
+                            final newQty = (int.tryParse(qtyCtrl.text) ?? 1).clamp(1, 999);
+                            final newPortion = (int.tryParse(portionCtrl.text) ?? 150).clamp(1, 10000);
+                            setState(() {
+                              item['quantity'] = newQty;
+                              item['gramsPerPortion'] = newPortion;
+                              item['weight'] = newQty * newPortion;
+                              item['compartment'] = currentComp;
+                            });
+                            _saveFridgeItems();
+                            Navigator.pop(ctx);
+                          },
+                          child: const Text('Lưu', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-
-            ],
-
-          ),
-
-          actions: [
-
-            TextButton(
-
-              onPressed: () {
-                final itemId = item['id'];
-                setState(() {
-                  _fridgeItems.removeWhere((i) => i['id'] == itemId);
-                  _selectedItemIds.remove(itemId);
-                });
-                _saveFridgeItems();
-                if (itemId != null) {
-                  ApiService.deleteInventoryItem(itemId.toString());
-                }
-                Navigator.pop(ctx);
-              },
-
-              style: TextButton.styleFrom(foregroundColor: AppColors.fire),
-
-              child: const Text('Bỏ khỏi tủ'),
-
             ),
-
-            TextButton(
-
-              onPressed: () => Navigator.pop(ctx),
-
-              child: const Text('Hủy'),
-
-            ),
-
-            ElevatedButton(
-
-              style: ElevatedButton.styleFrom(
-
-                backgroundColor: AppColors.primary,
-
-                foregroundColor: AppColors.onPrimary,
-
-              ),
-
-              onPressed: () {
-
-                final newW = int.tryParse(weightCtrl.text) ?? item['weight'];
-
-                setState(() {
-
-                  item['weight'] = newW;
-
-                  item['compartment'] = currentComp;
-
-                });
-
-                _saveFridgeItems();
-
-                Navigator.pop(ctx);
-
-              },
-
-              child: const Text('Lưu'),
-
-            ),
-
-          ],
-
-        ),
-
+          );
+        },
       ),
-
     );
-
   }
 
   /// Menu bấm nút "Thêm nguyên liệu" với 4 phương thức
@@ -1340,7 +1522,7 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
 
   /// Nút 2: "Tạo công thức" từ các món đã chọn trong tủ
 
-  void _createRecipesFromSelected() {
+  Future<void> _createRecipesFromSelected() async {
 
     List<Map<String, dynamic>> itemsToUse = [];
 
@@ -1375,6 +1557,15 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
     }
 
     final ingNames = itemsToUse.map((i) => i['name'].toString()).toList();
+    final safetyProfile = await DietarySafetyService.loadUserSafetyProfile();
+    final selectedSafety = DietarySafetyService.checkTextSafety(
+      title: '',
+      ingredients: ingNames,
+      activeAllergies: safetyProfile['allergies'] ?? [],
+      activeMedical: safetyProfile['medical'] ?? [],
+    );
+
+    if (!mounted) return;
 
     showDialog(
 
@@ -1435,6 +1626,23 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
               style: AppTypography.labelCaption(color: AppColors.onSurfaceVariant),
 
             ),
+
+            if (!selectedSafety.isSafe) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                ),
+                child: Text(
+                  '⚠️ Lưu ý: ${selectedSafety.allWarnings.join(' • ')}',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFB91C1C)),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
 
           ],
 
@@ -1519,17 +1727,13 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
                   final time = r['time'] ?? 15;
                   final protein = r['protein'] ?? 30;
                   final matchCount = r['matchingCount'] ?? itemsToUse.length;
+                  final missingList = (r['missingIngredients'] as List?) ?? const [];
+                  final missingCount = missingList.length;
                   final isSavedInKitchen = r['isSavedInKitchen'] == true;
 
                   return InkWell(
                     onTap: () {
-                      Navigator.pop(dialogCtx);
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => CookingTimerScreen(recipe: r),
-                        ),
-                      );
+                      _showFridgeRecipeDetailSheet(r, dialogCtx);
                     },
                     borderRadius: BorderRadius.circular(14),
                     child: AnimatedContainer(
@@ -1625,7 +1829,9 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      'Khớp $matchCount nguyên liệu từ tủ!',
+                                      missingCount == 0
+                                          ? 'Khớp $matchCount nguyên liệu • Đủ nguyên liệu!'
+                                          : 'Khớp $matchCount nguyên liệu • Thiếu $missingCount món',
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
@@ -1668,26 +1874,27 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
   /// - Giới hạn lấy Top 30 món ăn xuất sắc nhất (nhẹ RAM, 0% giật lag, tốc độ phản hồi tức thì)
   Future<List<Map<String, dynamic>>> _fetchOrFallbackRecipes(List<String> ingNames) async {
     final prefs = await SharedPreferences.getInstance();
-    // Danh sách ID các công thức người dùng THỰC SỰ ĐÃ LƯU bên Nấu Ăn (Bookmark)
-    final savedIds = (prefs.getStringList('eatgym_saved_recipes_ids_v1') ?? []).toSet();
-    
-    // Tải các công thức do người dùng tự đăng bên trang Nấu ăn (nếu có)
+    final accountSuffix = await ApiService.getAccountStorageSuffix();
+    // Danh sách ID các công thức người dùng THỰC SỰ ĐÃ LƯU bên Nấu Ăn (theo tài khoản)
+    final savedIds = (prefs.getStringList('eatgym_saved_recipes_ids_$accountSuffix') ?? []).toSet();
+
+    // Tải các công thức do tài khoản hiện tại tự đăng bên trang Nấu ăn (nếu có)
     List<Map<String, dynamic>> userRecipes = [];
     try {
-      final userJson = prefs.getString('eatgym_user_created_recipes_v2');
+      final userJson = prefs.getString('eatgym_user_created_recipes_$accountSuffix');
       if (userJson != null && userJson.isNotEmpty) {
         final List<dynamic> decoded = jsonDecode(userJson);
         userRecipes = decoded.map((e) => Map<String, dynamic>.from(e)).toList();
       }
     } catch (_) {}
 
-    // Lấy toàn bộ kho công thức chuẩn từ Database Backend (dùng chung 100% với trang Nấu Ăn)
+    // Lấy toàn bộ kho công thức chuẩn từ Database Backend (2,673+ món)
     List<Map<String, dynamic>> allRecipes = [];
     if (_cachedAllRecipes != null && _cachedAllRecipes!.isNotEmpty) {
       allRecipes = _cachedAllRecipes!;
     } else {
       try {
-        final fetched = await ApiService.getRecipes();
+        final fetched = await ApiService.getRecipes(limit: 3000);
         if (fetched.isNotEmpty) {
           _cachedAllRecipes = fetched;
           allRecipes = fetched;
@@ -1814,25 +2021,47 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
       }
     }
 
+    final safetyProfile = await DietarySafetyService.loadUserSafetyProfile();
+    final activeAllergies = safetyProfile['allergies'] ?? [];
+    final activeMedical = safetyProfile['medical'] ?? [];
+
     final List<Map<String, dynamic>> matchedList = [];
 
-    // 2. So khớp nhanh với kho công thức
+    // 2. So khớp nhanh với kho công thức (đồng thời loại bỏ món vi phạm dị ứng & bệnh lý)
     for (final r in pool) {
       final title = (r['title'] ?? '').toString();
       final ings = (r['ingredients'] as List? ?? []);
+
+      final safetyRes = DietarySafetyService.checkTextSafety(
+        title: title,
+        ingredients: ings,
+        description: r['description']?.toString(),
+        activeAllergies: activeAllergies,
+        activeMedical: activeMedical,
+      );
+      if (!safetyRes.isSafe) {
+        continue;
+      }
       
       // Chuẩn hóa trước toàn bộ văn bản của món ăn 1 lần
       final ingNamesJoined = ings.map((ing) {
         if (ing is Map) return (ing['name'] ?? '').toString();
         return ing.toString();
       }).join(' ');
-      final rText = IngredientNormalizer.removeDiacritics('$title $ingNamesJoined'.toLowerCase());
+      final rTextRaw = IngredientNormalizer.removeDiacritics('$title $ingNamesJoined'.toLowerCase());
+      final rTextNormalized = rTextRaw.replaceAll(RegExp(r'[^a-z0-9\s]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+      bool hasWholePhrase(String haystack, String needle) {
+        final cleanNeedle = needle.replaceAll(RegExp(r'[^a-z0-9\s]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (cleanNeedle.isEmpty) return false;
+        return RegExp('(^|\\s)${RegExp.escape(cleanNeedle)}(\\s|\$)').hasMatch(haystack);
+      }
 
       int coreMatches = 0;
       int condMatches = 0;
 
       for (final entry in coresClean) {
-        if (rText.contains(entry.value)) {
+        if (hasWholePhrase(rTextNormalized, entry.value)) {
           coreMatches++;
         }
       }
@@ -1845,7 +2074,7 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
       }
 
       for (final entry in condsClean) {
-        if (rText.contains(entry.value)) {
+        if (hasWholePhrase(rTextNormalized, entry.value)) {
           condMatches++;
         }
       }
@@ -1854,6 +2083,29 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
       final mapped = Map<String, dynamic>.from(r);
       final rId = (mapped['id'] ?? '').toString();
       final isSaved = savedIds.contains(rId);
+
+      // Phân tách nguyên liệu đã có trong tủ lạnh vs nguyên liệu còn thiếu
+      final fridgeCleanedList = _fridgeItems
+          .map((item) => cleanItemName((item['name'] ?? '').toString()))
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final List<Map<String, String>> availableIngs = [];
+      final List<Map<String, String>> missingIngs = [];
+      for (final ing in ings) {
+        final String ingName = ing is Map ? (ing['name'] ?? '').toString() : ing.toString();
+        final String ingAmount = ing is Map ? (ing['amount'] ?? '').toString() : '';
+        if (ingName.trim().isEmpty) continue;
+        final ingClean = cleanItemName(ingName);
+        final hasInFridge = fridgeCleanedList.any(
+          (f) => hasWholePhrase(ingClean, f) || hasWholePhrase(f, ingClean),
+        );
+        final entry = {'name': ingName.trim(), 'amount': ingAmount.trim()};
+        if (hasInFridge) {
+          availableIngs.add(entry);
+        } else {
+          missingIngs.add(entry);
+        }
+      }
 
       // Điểm số xếp hạng:
       // - Đã lưu trong bộ sưu tập: +1000 điểm (luôn đứng đầu danh sách)
@@ -1865,6 +2117,8 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
       mapped['coreMatches'] = coreMatches;
       mapped['score'] = score;
       mapped['isSavedInKitchen'] = isSaved;
+      mapped['availableIngredients'] = availableIngs;
+      mapped['missingIngredients'] = missingIngs;
       mapped['kcal'] = mapped['kcal'] ?? 350;
       mapped['time'] = mapped['time'] ?? mapped['cooking_time_min'] ?? 15;
       mapped['protein'] = mapped['protein'] ?? mapped['protein_g'] ?? 25;
@@ -1921,12 +2175,17 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
       });
     }
 
-    // 3. Sắp xếp danh sách theo điểm số từ cao xuống thấp
+    // 3. Sắp xếp danh sách theo điểm số từ cao xuống thấp, ưu tiên ít món thiếu hơn
     matchedList.sort((a, b) {
       final aScore = (a['score'] as int?) ?? 0;
       final bScore = (b['score'] as int?) ?? 0;
       if (aScore != bScore) {
         return bScore.compareTo(aScore);
+      }
+      final aMissing = ((a['missingIngredients'] as List?)?.length) ?? 0;
+      final bMissing = ((b['missingIngredients'] as List?)?.length) ?? 0;
+      if (aMissing != bMissing) {
+        return aMissing.compareTo(bMissing);
       }
       final aTime = (a['time'] as int?) ?? 20;
       final bTime = (b['time'] as int?) ?? 20;
@@ -1936,6 +2195,440 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
     // 4. GIỚI HẠN TOP 30 MÓN ĂN XUẤT SẮC NHẤT (CÁCH 3)
     // Giữ RAM nhẹ tênh, render siêu mượt 60 FPS, không còn tình trạng quay đơ lag
     return matchedList.take(30).toList();
+  }
+
+  List<String> _extractRecipeSteps(Map<String, dynamic> recipe) {
+    final rawSteps = recipe['steps'];
+    if (rawSteps is List && rawSteps.isNotEmpty) {
+      final list = <String>[];
+      for (final s in rawSteps) {
+        if (s is Map) {
+          final text = (s['step'] ?? s['title'] ?? s['description'] ?? '').toString().trim();
+          if (text.isNotEmpty) list.add(text);
+        } else {
+          final text = s.toString().trim();
+          if (text.isNotEmpty) list.add(text);
+        }
+      }
+      if (list.isNotEmpty) return list;
+    }
+
+    final instructions = (recipe['instructions'] ?? '').toString().trim();
+    if (instructions.isNotEmpty) {
+      final lines = instructions
+          .split(RegExp(r'\r?\n+'))
+          .map((l) => l.replaceFirst(RegExp(r'^\s*(?:Bước\s*)?\d+[.:)\-]\s*', caseSensitive: false), '').trim())
+          .where((l) => l.isNotEmpty)
+          .toList();
+      if (lines.isNotEmpty) return lines;
+    }
+
+    return [
+      'Sơ chế và rửa sạch toàn bộ nguyên liệu.',
+      'Chế biến theo định lượng và gia vị phù hợp.',
+      'Trình bày ra đĩa và thưởng thức nóng.',
+    ];
+  }
+
+  Future<void> _launchGrabMartForMissing(List<Map<String, String>> missingItems) async {
+    if (missingItems.isEmpty) return;
+    final listString = missingItems.map((m) {
+      final amt = (m['amount'] ?? '').isNotEmpty ? ' (${m['amount']})' : '';
+      return '• ${m['name']}$amt';
+    }).join('\n');
+    final clipboardText = '🛒 NGUYÊN LIỆU CÒN THIẾU EATGYM:\n$listString';
+    await Clipboard.setData(ClipboardData(text: clipboardText));
+
+    final firstItem = missingItems.first['name'] ?? 'thuc pham';
+    final encodedQuery = Uri.encodeComponent(firstItem);
+    final grabSchemeUri = Uri.parse('grab://open?screenType=GRABMART&query=$encodedQuery');
+    final grabWebUri = Uri.parse('https://food.grab.com/vn/vi/mart/');
+
+    bool launched = false;
+    try {
+      if (await canLaunchUrl(grabSchemeUri)) {
+        launched = await launchUrl(grabSchemeUri, mode: LaunchMode.externalApplication);
+      }
+    } catch (_) {}
+
+    if (!launched) {
+      try {
+        await launchUrl(grabWebUri, mode: LaunchMode.externalApplication);
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🛵 Đã mở GrabMart! Đã copy ${missingItems.length} nguyên liệu còn thiếu vào bộ nhớ tạm.'),
+          backgroundColor: const Color(0xFF00B14F),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  void _showFridgeRecipeDetailSheet(Map<String, dynamic> recipe, BuildContext listDialogCtx) {
+    final title = (recipe['title'] ?? 'Món ăn dinh dưỡng').toString();
+    final description = (recipe['description'] ?? '').toString().trim();
+    final imageUrl = (recipe['image'] ?? '').toString().trim();
+    final kcal = recipe['kcal'] ?? 350;
+    final protein = recipe['protein'] ?? recipe['protein_g'] ?? 25;
+    final carbs = recipe['carbs'] ?? recipe['carbs_g'] ?? 20;
+    final fat = recipe['fat'] ?? recipe['fat_g'] ?? 10;
+    final time = recipe['time'] ?? recipe['cooking_time_min'] ?? 15;
+
+    final rawAvailable = (recipe['availableIngredients'] as List?) ?? const [];
+    final rawMissing = (recipe['missingIngredients'] as List?) ?? const [];
+    final availableIngs = rawAvailable
+        .map((e) => Map<String, String>.from((e as Map).map((k, v) => MapEntry(k.toString(), v.toString()))))
+        .toList();
+    final missingIngs = rawMissing
+        .map((e) => Map<String, String>.from((e as Map).map((k, v) => MapEntry(k.toString(), v.toString()))))
+        .toList();
+    final steps = _extractRecipeSteps(recipe);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.88,
+          minChildSize: 0.55,
+          maxChildSize: 0.95,
+          expand: false,
+          builder: (_, scrollCtrl) {
+            return SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      controller: scrollCtrl,
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                      children: [
+                        if (imageUrl.isNotEmpty) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: Image.network(
+                              imageUrl,
+                              height: 180,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                              errorBuilder: (ctx, err, stack) => Container(
+                                height: 120,
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                alignment: Alignment.center,
+                                child: const Icon(Icons.restaurant_menu, size: 44, color: AppColors.primary),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        Text(
+                          title,
+                          style: GoogleFonts.inter(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.onSurface,
+                          ),
+                        ),
+                        if (description.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            description,
+                            style: TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant, height: 1.4),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            _buildDetailMacroPill('🔥 $kcal kcal', const Color(0xFFEA580C)),
+                            _buildDetailMacroPill('🍗 ${protein}g Đạm', AppColors.primary),
+                            _buildDetailMacroPill('🍚 ${carbs}g Carb', const Color(0xFF0284C7)),
+                            _buildDetailMacroPill('🥑 ${fat}g Béo', const Color(0xFFD97706)),
+                            _buildDetailMacroPill('⏱️ $time phút', AppColors.onSurfaceVariant),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+
+                        // Nguyên liệu còn thiếu + GrabMart
+                        if (missingIngs.isNotEmpty) ...[
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF7ED),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: const Color(0xFFFDBA74)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.shopping_bag_outlined, size: 18, color: Color(0xFFEA580C)),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Nguyên liệu còn thiếu (${missingIngs.length})',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF9A3412),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                ...missingIngs.map((m) => Padding(
+                                      padding: const EdgeInsets.only(bottom: 4),
+                                      child: Row(
+                                        children: [
+                                          const Icon(Icons.circle, size: 6, color: Color(0xFFEA580C)),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              m['name'] ?? '',
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: Color(0xFF7C2D12),
+                                              ),
+                                            ),
+                                          ),
+                                          if ((m['amount'] ?? '').isNotEmpty)
+                                            Text(
+                                              m['amount']!,
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFFEA580C),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    )),
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: ElevatedButton.icon(
+                                    onPressed: () => _launchGrabMartForMissing(missingIngs),
+                                    icon: const Icon(Icons.delivery_dining_rounded, size: 19),
+                                    label: const Text(
+                                      'Mua nguyên liệu còn thiếu trên GrabMart',
+                                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF00B14F),
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(vertical: 11),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ] else ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.check_circle_rounded, color: AppColors.primary, size: 19),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Bạn đã có đủ toàn bộ nguyên liệu trong tủ lạnh!',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+
+                        if (availableIngs.isNotEmpty) ...[
+                          Text(
+                            'Nguyên liệu đã có trong tủ (${availableIngs.length})',
+                            style: GoogleFonts.inter(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          ...availableIngs.map((a) => Padding(
+                                padding: const EdgeInsets.only(bottom: 5),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.check_circle_outline, size: 16, color: AppColors.primary),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        a['name'] ?? '',
+                                        style: TextStyle(fontSize: 13, color: AppColors.onSurface),
+                                      ),
+                                    ),
+                                    if ((a['amount'] ?? '').isNotEmpty)
+                                      Text(
+                                        a['amount']!,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              )),
+                          const SizedBox(height: 16),
+                        ],
+
+                        // Các bước thực hiện
+                        Text(
+                          'Các bước thực hiện (${steps.length} bước)',
+                          style: GoogleFonts.inter(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        ...List.generate(steps.length, (i) {
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.45)),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    '${i + 1}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    steps[i],
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      height: 1.45,
+                                      color: AppColors.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+
+                  // Nút Nấu ở cuối
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      border: Border(
+                        top: BorderSide(color: AppColors.outlineVariant.withValues(alpha: 0.5)),
+                      ),
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(sheetCtx);
+                          Navigator.pop(listDialogCtx);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => CookingTimerScreen(recipe: recipe),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.soup_kitchen_rounded, size: 22),
+                        label: const Text(
+                          'Nấu ngay (Rảnh tay)',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.onPrimary,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildDetailMacroPill(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color),
+      ),
+    );
   }
 
   @override
@@ -2216,25 +2909,35 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
             ),
             child: Column(
               children: [
-                // 1. KHOANG NGĂN ĐÔNG (Màu xanh đá tuyết, có nhũ băng và hoa tuyết)
+                // 1. KHOANG NGĂN ĐÔNG (Màu xanh đá tuyết, hỗ trợ kéo thả vào ngăn đông)
                 Expanded(
                   flex: 38,
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(5, 5, 5, 0),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0xFFE0F2FE),
-                          Color(0xFFCFE8FC),
-                          Color(0xFFBAE6FD),
-                        ],
-                      ),
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-                      border: Border.all(color: const Color(0xFF1D3E56), width: 1.8),
-                    ),
-                    child: Stack(
+                  child: DragTarget<Map<String, dynamic>>(
+                    onWillAcceptWithDetails: (details) => details.data['id'] != null,
+                    onAcceptWithDetails: (details) {
+                      _moveItemToCompartment(details.data, FridgeClassifier.freezer);
+                    },
+                    builder: (context, candidateData, rejectedData) {
+                      final isHovering = candidateData.isNotEmpty;
+                      return Container(
+                        margin: const EdgeInsets.fromLTRB(5, 5, 5, 0),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0xFFE0F2FE),
+                              Color(0xFFCFE8FC),
+                              Color(0xFFBAE6FD),
+                            ],
+                          ),
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+                          border: Border.all(
+                            color: isHovering ? const Color(0xFF0284C7) : const Color(0xFF1D3E56),
+                            width: isHovering ? 2.6 : 1.8,
+                          ),
+                        ),
+                        child: Stack(
                       children: [
                         // Hoa tuyết trang trí ở các góc
                         const Positioned(
@@ -2312,6 +3015,8 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
                         ),
                       ],
                     ),
+                  );
+                    },
                   ),
                 ),
 
@@ -2326,17 +3031,27 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
                   ),
                 ),
 
-                // 3. KHOANG NGĂN MÁT (Màu kem ấm áp, chia nhiều tầng kệ rộng rãi, rau củ và thực phẩm xếp chung)
+                // 3. KHOANG NGĂN MÁT (Màu kem ấm áp, hỗ trợ kéo thả vào ngăn mát)
                 Expanded(
                   flex: 62,
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(5, 0, 5, 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF9EE), // Màu kem sữa thơm ngon
-                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
-                      border: Border.all(color: const Color(0xFF1D3E56), width: 1.8),
-                    ),
-                    child: Padding(
+                  child: DragTarget<Map<String, dynamic>>(
+                    onWillAcceptWithDetails: (details) => details.data['id'] != null,
+                    onAcceptWithDetails: (details) {
+                      _moveItemToCompartment(details.data, FridgeClassifier.cooler);
+                    },
+                    builder: (context, candidateData, rejectedData) {
+                      final isHovering = candidateData.isNotEmpty;
+                      return Container(
+                        margin: const EdgeInsets.fromLTRB(5, 0, 5, 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF9EE), // Màu kem sữa thơm ngon
+                          borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
+                          border: Border.all(
+                            color: isHovering ? const Color(0xFFF59E0B) : const Color(0xFF1D3E56),
+                            width: isHovering ? 2.6 : 1.8,
+                          ),
+                        ),
+                        child: Padding(
                       padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
                       child: coolerShelves.isEmpty
                           ? Center(
@@ -2388,6 +3103,8 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
                               ),
                             ),
                     ),
+                  );
+                    },
                   ),
                 ),
               ],
@@ -2467,103 +3184,181 @@ class _SmartFridgeScreenState extends State<SmartFridgeScreen> {
     );
   }
 
-  /// Widget từng món ăn trên kệ (Icon nhỏ gọn gàng, chữ sắc nét, chọn hiện xanh)
+  void _moveItemToCompartment(Map<String, dynamic> draggedItem, String targetComp) {
+    final draggedId = draggedItem['id'];
+    final idx = _fridgeItems.indexWhere((i) => i['id'] == draggedId);
+    if (idx == -1) return;
+    if (_fridgeItems[idx]['compartment'] == targetComp) return;
+    setState(() {
+      _fridgeItems[idx]['compartment'] = targetComp;
+    });
+    _saveFridgeItems();
+  }
+
+  void _reorderItemOntoTarget(Map<String, dynamic> draggedItem, Map<String, dynamic> targetItem) {
+    final draggedId = draggedItem['id'];
+    final targetId = targetItem['id'];
+    if (draggedId == targetId) return;
+
+    final fromIdx = _fridgeItems.indexWhere((i) => i['id'] == draggedId);
+    final toIdx = _fridgeItems.indexWhere((i) => i['id'] == targetId);
+    if (fromIdx == -1 || toIdx == -1) return;
+
+    setState(() {
+      final item = _fridgeItems.removeAt(fromIdx);
+      item['compartment'] = targetItem['compartment'];
+      final newTargetIdx = _fridgeItems.indexWhere((i) => i['id'] == targetId);
+      if (newTargetIdx != -1) {
+        _fridgeItems.insert(fromIdx < toIdx ? newTargetIdx + 1 : newTargetIdx, item);
+      } else {
+        _fridgeItems.add(item);
+      }
+    });
+    _saveFridgeItems();
+  }
+
+  Widget _buildShelfItemVisual(Map<String, dynamic> item, {bool isSelected = false, bool isDraggingFeedback = false}) {
+    final qty = (item['quantity'] as num?)?.toInt() ?? 1;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: isDraggingFeedback
+                    ? Colors.white.withValues(alpha: 0.92)
+                    : (isSelected ? const Color(0xFFDCFCE7) : Colors.transparent),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: isDraggingFeedback
+                      ? const Color(0xFF0284C7)
+                      : (isSelected ? const Color(0xFF16A34A) : Colors.transparent),
+                  width: 1.8,
+                ),
+                boxShadow: isSelected || isDraggingFeedback
+                    ? [
+                        BoxShadow(
+                          color: (isDraggingFeedback ? const Color(0xFF0284C7) : const Color(0xFF16A34A)).withValues(alpha: 0.35),
+                          blurRadius: 6,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Center(
+                child: _buildItemIconWidget(item, size: 24),
+              ),
+            ),
+
+            // Huy hiệu số lượng (x1, x2, x3...) ở góc dưới phải
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0.5),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: const Color(0xFF94A3B8), width: 0.8),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 2,
+                    ),
+                  ],
+                ),
+                child: Text(
+                  'x$qty',
+                  style: const TextStyle(
+                    fontSize: 8,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF334155),
+                  ),
+                ),
+              ),
+            ),
+
+            // Dấu tích xanh khi chọn
+            if (isSelected && !isDraggingFeedback)
+              Positioned(
+                top: -2,
+                right: -2,
+                child: Container(
+                  padding: const EdgeInsets.all(1.5),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF16A34A),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.check, size: 9, color: Colors.white),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          item['name']?.toString() ?? '',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+            color: isSelected ? const Color(0xFF15803D) : const Color(0xFF1E293B),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Widget từng món ăn trên kệ (Chạm: chọn, Giữ: chỉnh sửa số lượng/gam, Giữ & kéo: sắp xếp / đổi ngăn)
   Widget _buildShelfItem(Map<String, dynamic> item) {
     final isSelected = _selectedItemIds.contains(item['id']);
 
-    return GestureDetector(
-      onTap: () => _toggleItemSelection(item['id']),
-      onLongPress: () => _showEditItemDialog(item),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: isSelected ? const Color(0xFFDCFCE7) : Colors.transparent,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isSelected ? const Color(0xFF16A34A) : Colors.transparent,
-                    width: 1.8,
-                  ),
-                  boxShadow: isSelected
-                      ? [
-                          BoxShadow(
-                            color: const Color(0xFF16A34A).withValues(alpha: 0.35),
-                            blurRadius: 6,
-                            spreadRadius: 1,
-                          ),
-                        ]
-                      : null,
-                ),
-                child: Center(
-                  child: _buildItemIconWidget(item, size: 24),
-                ),
+    return DragTarget<Map<String, dynamic>>(
+      onWillAcceptWithDetails: (details) => details.data['id'] != item['id'],
+      onAcceptWithDetails: (details) {
+        _reorderItemOntoTarget(details.data, item);
+      },
+      builder: (context, candidateData, rejectedData) {
+        final isDropHover = candidateData.isNotEmpty;
+        return LongPressDraggable<Map<String, dynamic>>(
+          data: item,
+          delay: const Duration(milliseconds: 280),
+          feedback: Material(
+            color: Colors.transparent,
+            child: Transform.scale(
+              scale: 1.15,
+              child: SizedBox(
+                width: 68,
+                child: _buildShelfItemVisual(item, isDraggingFeedback: true),
               ),
-
-              // Huy hiệu số lượng x1, x2 ở góc dưới phải
-              Positioned(
-                right: -2,
-                bottom: -2,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 0.5),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFF94A3B8), width: 0.8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 2,
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    'x${item['weight'] ?? 1}',
-                    style: const TextStyle(
-                      fontSize: 7.5,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF334155),
-                    ),
-                  ),
-                ),
-              ),
-
-              // Dấu tích xanh khi chọn
-              if (isSelected)
-                Positioned(
-                  top: -2,
-                  right: -2,
-                  child: Container(
-                    padding: const EdgeInsets.all(1.5),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF16A34A),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.check, size: 9, color: Colors.white),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            item['name']?.toString() ?? '',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 9.5,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-              color: isSelected ? const Color(0xFF15803D) : const Color(0xFF1E293B),
             ),
           ),
-        ],
-      ),
+          childWhenDragging: Opacity(
+            opacity: 0.28,
+            child: _buildShelfItemVisual(item, isSelected: isSelected),
+          ),
+          child: GestureDetector(
+            onTap: () => _toggleItemSelection(item['id']),
+            onDoubleTap: () => _showEditItemDialog(item),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              decoration: isDropHover
+                  ? BoxDecoration(
+                      color: const Color(0xFF38BDF8).withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(10),
+                    )
+                  : null,
+              child: _buildShelfItemVisual(item, isSelected: isSelected),
+            ),
+          ),
+        );
+      },
     );
   }
 

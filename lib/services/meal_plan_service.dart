@@ -143,9 +143,28 @@ class MealPlanService {
     if (source == null) return [];
     try {
       final decoded = jsonDecode(source) as List;
-      final plans = decoded.map((item) => MealPlan.fromJson(Map<String, dynamic>.from(item))).toList();
-      plans.sort((a, b) => (a.thawAt ?? a.prepDate).compareTo(b.thawAt ?? b.prepDate));
-      return plans;
+      final allPlans = decoded.map((item) => MealPlan.fromJson(Map<String, dynamic>.from(item))).toList();
+      final now = DateTime.now();
+      final todayStart = DateTime(now.year, now.month, now.day);
+
+      // Lọc bỏ toàn bộ lịch ăn thuộc các ngày cũ (trước 00:00 hôm nay)
+      final activePlans = allPlans.where((p) {
+        final planDay = DateTime(p.prepDate.year, p.prepDate.month, p.prepDate.day);
+        return !planDay.isBefore(todayStart);
+      }).toList();
+
+      if (activePlans.length != allPlans.length) {
+        await prefs.setString(_storageKey, jsonEncode(activePlans.map((item) => item.toJson()).toList()));
+      }
+
+      activePlans.sort((a, b) {
+        final dayA = DateTime(a.prepDate.year, a.prepDate.month, a.prepDate.day);
+        final dayB = DateTime(b.prepDate.year, b.prepDate.month, b.prepDate.day);
+        final dayCmp = dayA.compareTo(dayB);
+        if (dayCmp != 0) return dayCmp;
+        return (a.thawAt ?? a.prepDate).compareTo(b.thawAt ?? b.prepDate);
+      });
+      return activePlans;
     } catch (_) {
       return [];
     }

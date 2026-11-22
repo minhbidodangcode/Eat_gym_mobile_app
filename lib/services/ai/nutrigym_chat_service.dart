@@ -4,6 +4,7 @@ import '../../models/chat_message.dart';
 import '../../models/voice_ingredient_result.dart';
 import '../api_service.dart';
 import '../carb_cycling_service.dart';
+import 'dietary_safety_service.dart';
 import 'ingredient_normalizer.dart';
 import 'voice_ingredient_parser.dart';
 
@@ -728,7 +729,7 @@ class NutriGymChatService {
     int totalCarbsSum = 0;
     int totalFatSum = 0;
 
-    final Map<String, int> ingredientNeeds = {};
+    final Map<String, Map<String, dynamic>> ingredientNeeds = {};
     for (final day in days) {
       for (final meal in day['meals'] as List) {
         totalKcalSum += (meal['kcal'] as num).toInt();
@@ -738,9 +739,15 @@ class NutriGymChatService {
 
         final ings = meal['ingredients'] as List? ?? [];
         for (final ing in ings) {
-          final name = ing['name'].toString();
-          final amount = (ing['amount'] as num).toInt();
-          ingredientNeeds[name] = (ingredientNeeds[name] ?? 0) + amount;
+          final name = ing['name'].toString().trim();
+          final unit = (ing['unit'] ?? 'g').toString().trim();
+          final amount = (ing['amount'] as num).toDouble();
+          final key = '${name.toLowerCase()}__${unit.toLowerCase()}';
+          if (ingredientNeeds.containsKey(key)) {
+            ingredientNeeds[key]!['amount'] = (ingredientNeeds[key]!['amount'] as double) + amount;
+          } else {
+            ingredientNeeds[key] = {'name': name, 'unit': unit, 'amount': amount};
+          }
         }
       }
     }
@@ -765,28 +772,32 @@ class NutriGymChatService {
     // 11. Tính toán danh sách mua sắm
     final List<Map<String, dynamic>> shoppingList = [];
     if (sourceMode != 'fridge_only') {
-      ingredientNeeds.forEach((name, neededGrams) {
-        int inFridgeGrams = 0;
-        if (sourceMode == 'hybrid') {
+      ingredientNeeds.forEach((_, entry) {
+        final name = entry['name'].toString();
+        final unit = entry['unit'].toString();
+        final neededVal = (entry['amount'] as double).ceil();
+        int inFridgeVal = 0;
+        final isGramUnit = unit.toLowerCase() == 'g' || unit.toLowerCase() == 'gram';
+        if (sourceMode == 'hybrid' && isGramUnit) {
           for (final f in fridgeItems) {
             final fName = f['name']?.toString().toLowerCase() ?? '';
             if (fName.contains(name.toLowerCase()) || name.toLowerCase().contains(fName)) {
-              inFridgeGrams += ((f['weight'] as num?)?.toInt() ?? 0);
+              inFridgeVal += ((f['weight'] as num?)?.toInt() ?? 0);
             }
           }
         }
 
-        final int toBuyGrams = sourceMode == 'market_only' ? neededGrams : (neededGrams > inFridgeGrams ? (neededGrams - inFridgeGrams) : 0);
+        final int toBuyVal = sourceMode == 'market_only' ? neededVal : (neededVal > inFridgeVal ? (neededVal - inFridgeVal) : 0);
         final details = IngredientNormalizer.getIngredientDetails(name);
 
         shoppingList.add({
           'name': name,
-          'needed': neededGrams,
-          'inFridge': inFridgeGrams,
-          'toBuy': toBuyGrams,
-          'unit': 'g',
+          'needed': neededVal,
+          'inFridge': inFridgeVal,
+          'toBuy': toBuyVal,
+          'unit': unit,
           'icon': details['icon'] ?? '🥗',
-          'isShortfall': toBuyGrams > 0,
+          'isShortfall': toBuyVal > 0,
         });
       });
 
@@ -873,90 +884,13 @@ class NutriGymChatService {
     required List<String> activeAllergies,
     required List<String> activeMedical,
   }) {
-    final title = (recipe['title'] ?? recipe['name'] ?? '').toString().toLowerCase();
-    final ingredients = recipe['ingredients'];
-    final List<String> ingNames = [];
-    if (ingredients is List) {
-      for (final item in ingredients) {
-        if (item is Map) {
-          ingNames.add((item['name'] ?? '').toString().toLowerCase());
-        } else if (item is String) {
-          ingNames.add(item.toLowerCase());
-        }
-      }
-    }
-    final allText = '$title ${ingNames.join(' ')}';
-
-    // 1. Kiểm tra dị ứng
-    for (final alg in activeAllergies) {
-      final a = alg.toLowerCase();
-      if (a.contains('không có')) continue;
-
-      if (a.contains('hải sản') || a.contains('tôm') || a.contains('cua') || a.contains('mực')) {
-        if (allText.contains('hải sản') || allText.contains('tôm') || allText.contains('cua') || 
-            allText.contains('mực') || allText.contains('cá hồi') || allText.contains('bạch tuộc') ||
-            allText.contains('sò') || allText.contains('nghêu') || allText.contains('cá biển')) {
-          return false;
-        }
-      }
-      if (a.contains('đậu phộng') || a.contains('lạc')) {
-        if (allText.contains('đậu phộng') || allText.contains('lạc') || allText.contains('bơ đậu phộng')) {
-          return false;
-        }
-      }
-      if (a.contains('sữa') || a.contains('lactose')) {
-        if (allText.contains('sữa bò') || allText.contains('phô mai') || allText.contains('bơ lạt') || 
-            (allText.contains('sữa chua') && !allText.contains('không đường'))) {
-          return false;
-        }
-      }
-      if (a.contains('trứng')) {
-        if (allText.contains('trứng gà') || allText.contains('trứng vịt') || allText.contains('lòng đỏ') || allText.contains('lòng trắng')) {
-          return false;
-        }
-      }
-      if (a.contains('gluten') || a.contains('bột mì')) {
-        if (allText.contains('bánh mì') || allText.contains('bột mì') || allText.contains('mì ý') || allText.contains('nui')) {
-          return false;
-        }
-      }
-      if (a.contains('đậu nành')) {
-        if (allText.contains('đậu nành') || allText.contains('đậu phụ') || allText.contains('đậu hũ')) {
-          return false;
-        }
-      }
-    }
-
-    // 2. Kiểm tra bệnh lý
-    for (final med in activeMedical) {
-      final m = med.toLowerCase();
-      if (m.contains('không có')) continue;
-
-      if (m.contains('gout') || m.contains('purin')) {
-        if (allText.contains('thịt bò') || allText.contains('thịt thăn bò') || allText.contains('bò nạc') ||
-            allText.contains('thịt vịt') || allText.contains('nội tạng') || allText.contains('gan') ||
-            allText.contains('tôm') || allText.contains('cua') || allText.contains('mực') || allText.contains('cá hồi')) {
-          return false;
-        }
-      }
-      if (m.contains('tiểu đường') || m.contains('đường nhanh')) {
-        if (allText.contains('bánh mì trắng') || allText.contains('đường cát') || allText.contains('nước ngọt')) {
-          return false;
-        }
-      }
-      if (m.contains('đau dạ dày') || m.contains('trào ngược')) {
-        if (allText.contains('tiêu đen') || allText.contains('sốt tiêu') || allText.contains('ớt') || allText.contains('chua cay')) {
-          return false;
-        }
-      }
-      if (m.contains('mỡ máu') || m.contains('huyết áp')) {
-        if (allText.contains('thịt mỡ') || allText.contains('bơ lạt') || allText.contains('da gà') || allText.contains('thịt ba chỉ')) {
-          return false;
-        }
-      }
-    }
-
-    return true;
+    return DietarySafetyService.checkTextSafety(
+      title: (recipe['title'] ?? recipe['name'] ?? '').toString(),
+      ingredients: recipe['ingredients'] is List ? (recipe['ingredients'] as List) : null,
+      description: recipe['description']?.toString(),
+      activeAllergies: activeAllergies,
+      activeMedical: activeMedical,
+    ).isSafe;
   }
 
   static List<Map<String, dynamic>> getSafeCuratedRecipes({
@@ -1533,10 +1467,15 @@ class NutriGymChatService {
       for (final item in rawIngs) {
         if (item is Map) {
           final n = (item['name'] ?? '').toString();
-          final a = (item['amount'] is num) ? (item['amount'] as num).toInt() : (int.tryParse(item['amount']?.toString() ?? '') ?? 100);
+          final double a = (item['amount'] is num)
+              ? (item['amount'] as num).toDouble()
+              : (double.tryParse(item['amount']?.toString() ?? '') ?? 100.0);
           final u = (item['unit'] ?? 'g').toString();
           if (n.isNotEmpty) {
-            final scaledAmount = (a * actualScale).round();
+            final double rawScaled = a * actualScale;
+            final num scaledAmount = (u.toLowerCase() == 'g' || u.toLowerCase() == 'ml')
+                ? rawScaled.round()
+                : double.parse(rawScaled.toStringAsFixed(1));
             parsedIngs.add({'name': n, 'amount': scaledAmount, 'unit': u});
           }
         } else if (item is String) {

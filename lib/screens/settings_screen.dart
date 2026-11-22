@@ -2676,6 +2676,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final Set<String> selectedAllergies = Set<String>.from(rawAllergies);
     if (selectedAllergies.isEmpty) selectedAllergies.add('Không có dị ứng');
 
+    final customAllergyCtrl = TextEditingController();
+    const presetAllergyNames = {
+      'Hải sản (Tôm, Cua, Mực)',
+      'Đậu phộng / Lạc',
+      'Sữa bò / Bất dung nạp Lactose',
+      'Trứng gà',
+      'Gluten / Bột mì',
+      'Đậu nành',
+      'Không có dị ứng',
+    };
+
     if (!context.mounted) return;
 
     showModalBottomSheet(
@@ -2948,6 +2959,90 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             );
                           }).toList(),
                         ),
+
+                        // Các nguyên liệu dị ứng tự bổ sung
+                        if (selectedAllergies.any((a) => !presetAllergyNames.contains(a))) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: selectedAllergies
+                                .where((a) => !presetAllergyNames.contains(a))
+                                .map((customAlg) => Chip(
+                                      label: Text(
+                                        customAlg,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark ? Colors.white : const Color(0xFFB45309),
+                                        ),
+                                      ),
+                                      backgroundColor: isDark
+                                          ? const Color(0xFFD97706).withValues(alpha: 0.25)
+                                          : const Color(0xFFFEF3C7),
+                                      side: const BorderSide(color: Color(0xFFD97706)),
+                                      deleteIcon: const Icon(Icons.close_rounded, size: 16, color: Color(0xFFD97706)),
+                                      onDeleted: () {
+                                        setModalState(() {
+                                          selectedAllergies.remove(customAlg);
+                                          if (selectedAllergies.isEmpty) {
+                                            selectedAllergies.add('Không có dị ứng');
+                                          }
+                                        });
+                                      },
+                                    ))
+                                .toList(),
+                          ),
+                        ],
+
+                        const SizedBox(height: 10),
+                        // Ô nhập + Nút Thêm nguyên liệu dị ứng khác
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: customAllergyCtrl,
+                                style: TextStyle(fontSize: 13, color: textColor),
+                                decoration: InputDecoration(
+                                  hintText: 'Thêm nguyên liệu dị ứng khác (VD: Mè, Nấm, Thịt bò...)',
+                                  hintStyle: TextStyle(fontSize: 11.5, color: subTextColor),
+                                  filled: true,
+                                  fillColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(color: borderColor),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(color: borderColor),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton.icon(
+                              onPressed: () {
+                                final text = customAllergyCtrl.text.trim();
+                                if (text.isEmpty) return;
+                                setModalState(() {
+                                  selectedAllergies.remove('Không có dị ứng');
+                                  selectedAllergies.add(text);
+                                  customAllergyCtrl.clear();
+                                });
+                              },
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: const Text('Thêm', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFD97706),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                elevation: 0,
+                              ),
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: 16),
                       ],
                     ),
@@ -2975,6 +3070,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         currentProf['medicalHistory'] = selectedMedical.toList();
                         currentProf['allergies'] = selectedAllergies.toList();
                         await ApiService.saveLocalProfile(currentProf);
+                        try {
+                          await ApiService.saveProfile(
+                            sex: currentProf['sex'] ?? 'male',
+                            dateOfBirth: currentProf['dateOfBirth'] ?? '2000-01-01',
+                            heightCm: (currentProf['heightCm'] as num?)?.toDouble() ?? 170.0,
+                            weightKg: (currentProf['weightKg'] as num?)?.toDouble() ?? 70.0,
+                            activityLevel: currentProf['activityLevel'] ?? 'moderate',
+                            fitnessGoal: currentProf['fitnessGoal'] ?? 'maintenance',
+                            targetWeightKg: (currentProf['targetWeightKg'] as num?)?.toDouble(),
+                            allergies: selectedAllergies.toList(),
+                            medicalHistory: selectedMedical.toList(),
+                          );
+                        } catch (_) {}
 
                         if (modalCtx.mounted) {
                           Navigator.pop(modalCtx);

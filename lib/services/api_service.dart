@@ -1,6 +1,12 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
+List<Map<String, dynamic>> _parseRecipesPayload(String body) {
+  final data = json.decode(body);
+  return List<Map<String, dynamic>>.from(data['recipes'] ?? []);
+}
 
 class ApiService {
   // Base URL ngrok công khai kết nối trực tiếp backend máy tính (dùng tốt cả Wi-Fi và 4G ngoài đường)
@@ -128,6 +134,19 @@ class ApiService {
       return email;
     }
     return null;
+  }
+
+  /// Khóa định danh riêng cho từng tài khoản (ưu tiên userId từ JWT, fallback email)
+  static Future<String> getAccountStorageSuffix() async {
+    final uid = await getUserId();
+    if (uid != null && uid.trim().isNotEmpty) {
+      return uid.trim();
+    }
+    final email = await getUserEmail();
+    if (email != null && email.trim().isNotEmpty) {
+      return email.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_@.-]'), '_');
+    }
+    return 'guest';
   }
 
   static Map<String, String> _headers(String? token) {
@@ -726,23 +745,59 @@ class ApiService {
     return [];
   }
 
-  static Future<List<Map<String, dynamic>>> getRecipes({String? search, String? tag, int? limit = 1000}) async {
-    final token = await _getToken();
-    var url = Uri.parse('$baseUrl/recipes');
-    var queryParams = <String, String>{};
-    if (search != null && search.isNotEmpty) queryParams['q'] = search;
-    if (tag != null && tag.isNotEmpty && tag != 'Tất cả') queryParams['tag'] = tag;
-    if (limit != null) queryParams['limit'] = limit.toString();
-    if (queryParams.isNotEmpty) url = url.replace(queryParameters: queryParams);
+  static List<Map<String, dynamic>>? _cachedRecipes;
+  static DateTime? _cachedRecipesAt;
+  static Future<List<Map<String, dynamic>>>? _inFlightRecipes;
 
-    try {
-      final response = await http.get(url, headers: _headers(token));
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        return List<Map<String, dynamic>>.from(data['recipes'] ?? []);
+  static Future<List<Map<String, dynamic>>> getRecipes({String? search, String? tag, int? limit = 3000}) async {
+    final isUnfilteredDefault = (search == null || search.isEmpty) &&
+        (tag == null || tag.isEmpty || tag == 'Tất cả') &&
+        (limit == null || limit >= 2500);
+
+    if (isUnfilteredDefault &&
+        _cachedRecipes != null &&
+        _cachedRecipesAt != null &&
+        DateTime.now().difference(_cachedRecipesAt!).inMinutes < 10) {
+      return _cachedRecipes!;
+    }
+
+    if (isUnfilteredDefault && _inFlightRecipes != null) {
+      return _inFlightRecipes!;
+    }
+
+    Future<List<Map<String, dynamic>>> fetch() async {
+      final token = await _getToken();
+      var url = Uri.parse('$baseUrl/recipes');
+      var queryParams = <String, String>{};
+      if (search != null && search.isNotEmpty) queryParams['q'] = search;
+      if (tag != null && tag.isNotEmpty && tag != 'Tất cả') queryParams['tag'] = tag;
+      if (limit != null) queryParams['limit'] = limit.toString();
+      if (queryParams.isNotEmpty) url = url.replace(queryParameters: queryParams);
+
+      try {
+        final response = await http.get(url, headers: _headers(token));
+        if (response.statusCode == 200) {
+          final parsed = await compute(_parseRecipesPayload, response.body);
+          if (isUnfilteredDefault && parsed.isNotEmpty) {
+            _cachedRecipes = parsed;
+            _cachedRecipesAt = DateTime.now();
+          }
+          return parsed;
+        }
+      } catch (_) {}
+      return [];
+    }
+
+    if (isUnfilteredDefault) {
+      final fut = fetch();
+      _inFlightRecipes = fut;
+      try {
+        return await fut;
+      } finally {
+        _inFlightRecipes = null;
       }
-    } catch (_) {}
-    return [];
+    }
+    return fetch();
   }
 
   static Future<List<Map<String, dynamic>>> suggestRecipes(List<String> ingredients, {int? maxTime}) async {
@@ -760,6 +815,58 @@ class ApiService {
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         return List<Map<String, dynamic>>.from(data['recipes'] ?? []);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<List<Map<String, dynamic>>> getCommunityPosts() async {
+    final token = await _getToken();
+    final url = Uri.parse('$baseUrl/community-posts');
+    try {
+      final response = await http.get(url, headers: _headers(token));
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return List<Map<String, dynamic>>.from(data['posts'] ?? []);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<bool> saveCommunityPost(Map<String, dynamic> post) async {
+    final token = await _getToken();
+    final url = Uri.parse('$baseUrl/community-posts');
+    try {
+      final response = await http.post(
+        url,
+        headers: _headers(token),
+        body: json.encode(post),
+      );
+      return response.statusCode == 200 || response.statusCode == 201;
+    } catch (_) {}
+    return false;
+  }
+
+  static Future<bool> deleteCommunityPost(String id) async {
+    final token = await _getToken();
+    final url = Uri.parse('$baseUrl/community-posts/$id');
+    try {
+      final response = await http.delete(url, headers: _headers(token));
+      return response.statusCode == 200;
+    } catch (_) {}
+    return false;
+  }
+
+  static Future<List<Map<String, dynamic>>> searchUsers(String query) async {
+    final token = await _getToken();
+    final url = Uri.parse('$baseUrl/users/search').replace(queryParameters: {
+      if (query.trim().isNotEmpty) 'q': query.trim(),
+    });
+    try {
+      final response = await http.get(url, headers: _headers(token));
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return List<Map<String, dynamic>>.from(data['users'] ?? []);
       }
     } catch (_) {}
     return [];

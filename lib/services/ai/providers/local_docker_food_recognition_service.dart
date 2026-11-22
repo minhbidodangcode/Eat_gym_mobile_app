@@ -17,11 +17,11 @@ class LocalDockerFoodRecognitionService implements FoodRecognitionService {
   LocalDockerFoodRecognitionService({
     List<String>? endpoints,
   }) : endpoints = endpoints ?? [
-          'http://192.168.1.54:8000/api/v1/detect',
-          'http://10.0.2.2:8000/api/v1/detect',
-          'http://127.0.0.1:8000/api/v1/detect',
-          'http://192.168.1.47:8000/api/v1/detect',
           'https://kindly-absolve-concur.ngrok-free.dev/api/v1/detect',
+          'http://127.0.0.1:8000/api/v1/detect',
+          'http://10.0.2.2:8000/api/v1/detect',
+          'http://192.168.1.54:8000/api/v1/detect',
+          'http://192.168.1.47:8000/api/v1/detect',
         ];
 
   /// Chuyển đổi dữ liệu JSON từ eatgym-ai thành danh sách FoodRecognitionResult (Đã dịch sang tiếng Việt)
@@ -74,7 +74,8 @@ class LocalDockerFoodRecognitionService implements FoodRecognitionService {
           await http.MultipartFile.fromPath('file', image.path),
         );
 
-        final streamedResponse = await request.send().timeout(const Duration(seconds: 25));
+        final timeoutDur = endpoint.contains('ngrok') ? const Duration(seconds: 12) : const Duration(seconds: 3);
+        final streamedResponse = await request.send().timeout(timeoutDur);
         final response = await http.Response.fromStream(streamedResponse);
 
         if (response.statusCode == 200) {
@@ -93,52 +94,35 @@ class LocalDockerFoodRecognitionService implements FoodRecognitionService {
 
   @override
   Future<Map<String, dynamic>> recognizeCookedDish(File image) async {
-    try {
-      final ingredients = await recognizeIngredients(image);
-      int totalKcal = 0;
-      double totalP = 0;
-      double totalC = 0;
-      double totalF = 0;
-      final List<String> ingNames = [];
+    final ingredients = await recognizeIngredients(image);
+    int totalKcal = 0;
+    double totalP = 0;
+    double totalC = 0;
+    double totalF = 0;
+    final List<String> ingNames = [];
 
-      for (final ing in ingredients) {
-        final details = IngredientNormalizer.getIngredientDetails(ing.foodName);
-        totalKcal += (details['kcal'] as num?)?.toInt() ?? 120;
-        totalP += (details['protein'] as num?)?.toDouble() ?? 12.0;
-        totalC += (details['carbs'] as num?)?.toDouble() ?? 8.0;
-        totalF += (details['fat'] as num?)?.toDouble() ?? 3.0;
-        ingNames.add("${ing.foodName} (~150g)");
-      }
-
-      if (totalKcal == 0) {
-        totalKcal = 580;
-        totalP = 45;
-        totalC = 58;
-        totalF = 14;
-        ingNames.addAll(['Ức gà áp chảo (~200g)', 'Cơm gạo lứt (~150g)', 'Bông cải xanh (~100g)']);
-      }
-
-      return {
-        'dishName': ingNames.isNotEmpty ? 'Đĩa món ăn kết hợp (${ingredients.map((e) => e.foodName).take(2).join(', ')})' : 'Đĩa thức ăn Gymer',
-        'estimatedGrams': 420,
-        'calories': totalKcal,
-        'protein': totalP,
-        'carbs': totalC,
-        'fat': totalF,
-        'ingredients': ingNames,
-        'suggestion': 'Bữa ăn giàu đạm nạc, hỗ trợ xây dựng cơ bắp và phục hồi sau tập.',
-      };
-    } catch (_) {
-      return {
-        'dishName': 'Đĩa thức ăn Gymer tiêu chuẩn',
-        'estimatedGrams': 400,
-        'calories': 550,
-        'protein': 42.0,
-        'carbs': 55.0,
-        'fat': 12.0,
-        'ingredients': ['Ức gà áp chảo (~180g)', 'Cơm gạo lứt (~150g)', 'Rau luộc (~100g)'],
-        'suggestion': 'Bữa ăn cân đối Macros chuẩn bị cho buổi tập.',
-      };
+    for (final ing in ingredients) {
+      final details = IngredientNormalizer.getIngredientDetails(ing.foodName);
+      totalKcal += (details['kcal'] as num?)?.toInt() ?? 120;
+      totalP += (details['protein'] as num?)?.toDouble() ?? 12.0;
+      totalC += (details['carbs'] as num?)?.toDouble() ?? 8.0;
+      totalF += (details['fat'] as num?)?.toDouble() ?? 3.0;
+      ingNames.add("${ing.foodName} (~150g)");
     }
+
+    if (totalKcal == 0) {
+      throw Exception('Chưa nhận diện được món ăn. Vui lòng nhấn giữ "AI VISION" để nhập Gemini API Key mới.');
+    }
+
+    return {
+      'dishName': ingNames.isNotEmpty ? 'Đĩa món ăn kết hợp (${ingredients.map((e) => e.foodName).take(2).join(', ')})' : 'Đĩa thức ăn Gymer',
+      'estimatedGrams': 420,
+      'calories': totalKcal,
+      'protein': totalP,
+      'carbs': totalC,
+      'fat': totalF,
+      'ingredients': ingNames,
+      'suggestion': 'Bữa ăn giàu đạm nạc, hỗ trợ xây dựng cơ bắp và phục hồi sau tập.',
+    };
   }
 }

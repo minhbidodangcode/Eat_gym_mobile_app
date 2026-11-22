@@ -66,6 +66,10 @@ class EatGymBackendRecipeService implements RecipeService {
           ingredients: ings,
           steps: steps,
           durationMinutes: time,
+          kcal: (r['kcal'] as num?)?.round(),
+          protein: (r['protein'] as num?)?.round(),
+          carbs: (r['carbs'] as num?)?.round(),
+          fat: (r['fat'] as num?)?.round(),
         );
       }).toList();
     } catch (_) {

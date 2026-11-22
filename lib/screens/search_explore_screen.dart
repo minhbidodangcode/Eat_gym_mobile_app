@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../services/ai/dietary_safety_service.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
 import 'cooking_timer_screen.dart';
@@ -174,10 +176,20 @@ class SearchExploreScreen extends StatefulWidget {
 
 class _SearchExploreScreenState extends State<SearchExploreScreen> {
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  String _cachedFilterKey = '';
+  List<Map<String, dynamic>> _cachedFilteredList = [];
   SearchSortMode _sortMode = SearchSortMode.relevance;
   String _selectedMacroFilter = 'Tất cả';
   String _selectedSuggestion = '';
+  int _searchTabIndex = 0; // 0: Tìm kiếm công thức (mặc định), 1: Tìm kiếm Blog / Tài khoản
+  bool _isSuggesting = false; // Hiển thị danh sách đề xuất nhanh ngay dưới thanh tìm kiếm khi chạm vào
   List<Map<String, dynamic>> _results = [];
+  List<Map<String, dynamic>> _blogAccounts = [];
+  List<Map<String, dynamic>> _recentBlogs = [];
+  List<Map<String, dynamic>> _recentRecipes = [];
+  List<String> _activeAllergies = [];
+  List<String> _activeMedical = [];
 
   final List<String> _macroFilters = [
     'Tất cả',
@@ -413,9 +425,39 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
 
   Future<void> _loadApiRecipes() async {
     try {
+      final safety = await DietarySafetyService.loadUserSafetyProfile();
+      _activeAllergies = safety['allergies'] ?? [];
+      _activeMedical = safety['medical'] ?? [];
+
       final recipes = await ApiService.getRecipes(limit: 3000);
+      final dbCommunityPosts = await ApiService.getCommunityPosts();
+      final dbUsers = await ApiService.searchUsers('');
 
       final List<Map<String, dynamic>> extraSharedPosts = [];
+      for (final p in dbCommunityPosts) {
+        final ingRaw = (p['ingredients'] as List? ?? []);
+        final ingText = ingRaw.map((e) => e is Map ? (e['name'] ?? '').toString() : e.toString()).join(' ');
+        extraSharedPosts.add({
+          'id': p['id']?.toString() ?? 'blog_${DateTime.now().millisecondsSinceEpoch}',
+          'title': p['title'] ?? '',
+          'category': 'FoodBlogs',
+          'calories': (p['kcal'] is num) ? (p['kcal'] as num).round() : 350,
+          'protein': (p['protein'] is num) ? (p['protein'] as num).toDouble() : 35.0,
+          'carbs': (p['carbs'] is num) ? (p['carbs'] as num).toDouble() : 20.0,
+          'fat': (p['fat'] is num) ? (p['fat'] as num).toDouble() : 8.0,
+          'time': '${p['time'] ?? 15} phút',
+          'badge': 'FOODBLOG',
+          'badgeColor': const Color(0xFF10B981),
+          'image': RecipeImageDatabase.resolveImage(p['title'] ?? '', existingImage: p['image']),
+          'author': p['authorName'] ?? 'Gymer FoodBlog',
+          'authorAvatar': p['authorAvatar'],
+          'description': p['description'] ?? p['tips'] ?? 'Công thức nấu ăn chia sẻ từ cộng đồng Gymer.',
+          'ingredientsText': ingText,
+          'createdAt': DateTime.tryParse(p['created_at']?.toString() ?? '') ?? DateTime.now(),
+          'likes': (p['likes_count'] is num) ? (p['likes_count'] as num).toInt() : 120,
+        });
+      }
+
       try {
         final prefs = await SharedPreferences.getInstance();
         final allKeys = prefs.getKeys();
@@ -427,8 +469,12 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
               if (list is List) {
                 for (final p in list) {
                   if (p is Map) {
+                    final postId = p['id']?.toString() ?? '';
+                    if (postId.isNotEmpty && extraSharedPosts.any((e) => e['id'] == postId)) continue;
+                    final ingRaw = (p['ingredients'] as List? ?? []);
+                    final ingText = ingRaw.map((e) => e is Map ? (e['name'] ?? '').toString() : e.toString()).join(' ');
                     extraSharedPosts.add({
-                      'id': p['id']?.toString() ?? 'blog_${DateTime.now().millisecondsSinceEpoch}',
+                      'id': postId.isNotEmpty ? postId : 'blog_${DateTime.now().millisecondsSinceEpoch}',
                       'title': p['title'] ?? p['name'] ?? '',
                       'category': 'FoodBlogs',
                       'calories': (p['kcal'] is num) ? (p['kcal'] as num).round() : 350,
@@ -442,6 +488,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                       'author': p['authorName'] ?? p['authorUsername'] ?? 'Gymer FoodBlog',
                       'authorAvatar': p['authorAvatar'],
                       'description': p['description'] ?? p['tips'] ?? 'Công thức nấu ăn chia sẻ từ cộng đồng Gymer.',
+                      'ingredientsText': ingText,
                       'createdAt': DateTime.now(),
                       'likes': (p['likes_count'] is num) ? (p['likes_count'] as num).toInt() : 120,
                     });
@@ -495,6 +542,9 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
               badgeColor = const Color(0xFFF59E0B);
             }
 
+            final rawIngs = (r['ingredients'] as List? ?? []);
+            final ingText = rawIngs.map((e) => e is Map ? (e['name'] ?? '').toString() : e.toString()).join(' ');
+
             return {
               'id': r['id']?.toString() ?? '',
               'title': title,
@@ -511,6 +561,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
               'image': RecipeImageDatabase.resolveImage(title, existingImage: r['image_url'] ?? r['image']),
               'author': r['author'] ?? 'Cộng đồng EatGym',
               'description': r['description'] ?? 'Công thức chuẩn macro dinh dưỡng cho người tập thể hình.',
+              'ingredientsText': ingText,
               'createdAt': created,
               'likes': likesCount,
             };
@@ -584,8 +635,64 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
             return cal > 50; // Chỉ giữ món ăn thực sự có calo
           }).toList();
 
-          _results = foodOnly.isNotEmpty ? foodOnly : List.from(_mockResults);
+          final finalResults = foodOnly.isNotEmpty ? foodOnly : List<Map<String, dynamic>>.from(_mockResults);
+          for (final item in finalResults) {
+            final t = (item['title'] ?? '').toString().toLowerCase();
+            final a = (item['author'] ?? '').toString().toLowerCase();
+            final ing = (item['ingredientsText'] ?? '').toString().toLowerCase();
+            final d = (item['description'] ?? '').toString().toLowerCase();
+            item['_tL'] = t;
+            item['_tN'] = _removeDiacritics(t);
+            item['_aL'] = a;
+            item['_aN'] = _removeDiacritics(a);
+            item['_iL'] = ing;
+            item['_iN'] = _removeDiacritics(ing);
+            item['_dL'] = d;
+            item['_dN'] = _removeDiacritics(d);
+          }
+          _cachedFilterKey = '';
+          _results = finalResults;
+
+          // Tổng hợp danh sách tài khoản / Blog tác giả (từ DB users + community posts + chef nổi bật)
+          final Map<String, Map<String, dynamic>> accMap = {};
+          for (final u in dbUsers) {
+            final name = (u['fullName'] ?? '').toString().trim();
+            final uname = (u['username'] ?? '').toString().trim();
+            if (name.isEmpty && uname.isEmpty) continue;
+            final key = uname.isNotEmpty ? uname.toLowerCase() : name.toLowerCase();
+            accMap[key] = {
+              'id': u['id']?.toString() ?? key,
+              'fullName': name,
+              'username': uname,
+              'bio': u['bio'] ?? 'Thành viên cộng đồng EatGym',
+              'avatar': u['avatar'],
+              'postsCount': (u['postsCount'] as num?)?.toInt() ?? 0,
+            };
+          }
+          for (final p in finalResults) {
+            final cat = (p['category'] ?? '').toString();
+            final author = (p['author'] ?? '').toString().trim();
+            if (author.isEmpty || author == 'Cộng đồng EatGym') continue;
+            if (cat == 'FoodBlogs' || author.isNotEmpty) {
+              final key = _removeDiacritics(author.toLowerCase()).replaceAll(RegExp(r'\s+'), '_');
+              if (!accMap.containsKey(key)) {
+                accMap[key] = {
+                  'id': key,
+                  'fullName': author,
+                  'username': key,
+                  'bio': 'Blog công thức Gymer • ${p['title'] ?? ''}',
+                  'avatar': p['authorAvatar'],
+                  'postsCount': 1,
+                };
+              } else {
+                accMap[key]!['postsCount'] = ((accMap[key]!['postsCount'] as int?) ?? 0) + 1;
+              }
+            }
+          }
+          _blogAccounts = accMap.values.toList()
+            ..sort((a, b) => ((b['postsCount'] as int?) ?? 0).compareTo((a['postsCount'] as int?) ?? 0));
         });
+        await _loadRecentSearches();
       }
     } catch (_) {
       if (mounted && _results.isEmpty) {
@@ -662,16 +769,21 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
 
   List<Map<String, dynamic>> get _filteredResults {
     final query = _searchController.text.trim().toLowerCase();
+    final filterKey = '$query|$_selectedSuggestion|$_selectedMacroFilter|${_sortMode.index}|${_results.length}';
+    if (filterKey == _cachedFilterKey && _cachedFilteredList.isNotEmpty) {
+      return _cachedFilteredList;
+    }
+
     final queryNormalized = _removeDiacritics(query);
     final activeQuery = query.isNotEmpty ? query : _selectedSuggestion.toLowerCase();
     final intentInfo = KMeansIntentClassifier.classifyIntent(activeQuery);
     final detectedCategory = intentInfo['category'] as IntentCategory;
 
     final filtered = _results.where((item) {
-      final title = (item['title'] ?? '').toString().toLowerCase();
-      final titleNormalized = _removeDiacritics(title);
-      final author = (item['author'] ?? '').toString().toLowerCase();
-      final authorNormalized = _removeDiacritics(author);
+      final title = (item['_tL'] ?? (item['title'] ?? '').toString().toLowerCase()) as String;
+      final titleNormalized = (item['_tN'] ?? _removeDiacritics(title)) as String;
+      final author = (item['_aL'] ?? (item['author'] ?? '').toString().toLowerCase()) as String;
+      final authorNormalized = (item['_aN'] ?? _removeDiacritics(author)) as String;
       final img = (item['image'] ?? '').toString().toLowerCase();
       final id = (item['id'] ?? '').toString();
 
@@ -687,41 +799,44 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
         return false;
       }
 
-      // 1. Lọc theo search input: CHỈ lọc đúng từ khóa có trong TÊN CÔNG THỨC (Title) theo yêu cầu chính xác của người dùng
+      // 1. Lọc theo search input: Tìm theo Tên công thức, Tác giả FoodBlog, Nguyên liệu và Mô tả
+      final ingText = (item['_iL'] ?? (item['ingredientsText'] ?? '').toString().toLowerCase()) as String;
+      final ingNormalized = (item['_iN'] ?? _removeDiacritics(ingText)) as String;
+      final descText = (item['_dL'] ?? (item['description'] ?? '').toString().toLowerCase()) as String;
+      final descNormalized = (item['_dN'] ?? _removeDiacritics(descText)) as String;
+
       if (query.isNotEmpty) {
         final matchTitle = title.contains(query) || titleNormalized.contains(queryNormalized);
         final matchAuthor = author.contains(query) || authorNormalized.contains(queryNormalized);
-        if (!matchTitle && !matchAuthor) {
+        final matchIng = ingText.contains(query) || ingNormalized.contains(queryNormalized);
+        final matchDesc = descText.contains(query) || descNormalized.contains(queryNormalized);
+        if (!matchTitle && !matchAuthor && !matchIng && !matchDesc) {
           return false;
         }
       }
 
-      // 2. Lọc theo suggestion chip: CHỈ lọc đúng từ khóa có trong TÊN CÔNG THỨC (Title) theo yêu cầu
+      // 2. Lọc theo suggestion chip: Tìm trong Tên công thức hoặc Nguyên liệu
       if (_selectedSuggestion.isNotEmpty) {
         final sug = _selectedSuggestion.toLowerCase();
         final sugNormalized = _removeDiacritics(sug);
+        final searchable = '$title $ingText';
+        final searchableNorm = '$titleNormalized $ingNormalized';
         bool matches = false;
 
         if (sug == 'bò xào') {
-          // Chỉ lọc đúng từ "bò xào" có trong tên công thức
           matches = title.contains('bò xào') || titleNormalized.contains('bo xao');
         } else if (sug == 'ức gà') {
-          // Chỉ lọc đúng từ "ức gà" có trong tên công thức
-          matches = title.contains('ức gà') || titleNormalized.contains('uc ga');
+          matches = searchable.contains('ức gà') || searchableNorm.contains('uc ga');
         } else if (sug == 'cá hồi') {
-          // Chỉ lọc đúng từ "cá hồi" có trong tên công thức
-          matches = title.contains('cá hồi') || titleNormalized.contains('ca hoi') || titleNormalized.contains('salmon');
+          matches = searchable.contains('cá hồi') || searchableNorm.contains('ca hoi') || searchableNorm.contains('salmon');
         } else if (sug == 'sinh tố whey') {
-          // Chỉ lọc đúng từ sinh tố/whey có trong tên công thức
-          matches = title.contains('sinh tố') || title.contains('whey') || titleNormalized.contains('sinh to') || titleNormalized.contains('whey') || titleNormalized.contains('smoothie');
+          matches = searchable.contains('sinh tố') || searchable.contains('whey') || searchableNorm.contains('sinh to') || searchableNorm.contains('whey') || searchableNorm.contains('smoothie');
         } else if (sug == 'salad') {
-          // Chỉ lọc đúng từ "salad" có trong tên công thức
-          matches = title.contains('salad') || titleNormalized.contains('salad');
+          matches = searchable.contains('salad') || searchableNorm.contains('salad');
         } else if (sug == 'yến mạch') {
-          // Chỉ lọc đúng từ "yến mạch" có trong tên công thức
-          matches = title.contains('yến mạch') || titleNormalized.contains('yen mach') || titleNormalized.contains('oat');
+          matches = searchable.contains('yến mạch') || searchableNorm.contains('yen mach') || searchableNorm.contains('oat');
         } else {
-          matches = title.contains(sug) || titleNormalized.contains(sugNormalized);
+          matches = searchable.contains(sug) || searchableNorm.contains(sugNormalized);
         }
         if (!matches) return false;
       }
@@ -772,11 +887,300 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
         break;
     }
 
+    _cachedFilterKey = filterKey;
+    _cachedFilteredList = filtered;
     return filtered;
+  }
+
+  List<Map<String, dynamic>> get _matchingBlogAccounts {
+    final q = _searchController.text.trim().toLowerCase();
+    final qNorm = _removeDiacritics(q);
+    if (q.isEmpty) return _blogAccounts;
+
+    final matches = _blogAccounts.where((acc) {
+      final name = (acc['fullName'] ?? '').toString().toLowerCase();
+      final uname = (acc['username'] ?? '').toString().toLowerCase();
+      final nameNorm = _removeDiacritics(name);
+      final unameNorm = _removeDiacritics(uname);
+      return name.contains(q) || uname.contains(q) || nameNorm.contains(qNorm) || unameNorm.contains(qNorm);
+    }).toList();
+
+    matches.sort((a, b) {
+      final aName = _removeDiacritics((a['fullName'] ?? '').toString().toLowerCase());
+      final bName = _removeDiacritics((b['fullName'] ?? '').toString().toLowerCase());
+      final aStarts = aName.startsWith(qNorm) ? 1 : 0;
+      final bStarts = bName.startsWith(qNorm) ? 1 : 0;
+      if (aStarts != bStarts) return bStarts.compareTo(aStarts);
+      return ((b['postsCount'] as int?) ?? 0).compareTo((a['postsCount'] as int?) ?? 0);
+    });
+    return matches;
+  }
+
+  Future<void> _loadRecentSearches() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final suffix = await ApiService.getAccountStorageSuffix();
+      final blogsJson = prefs.getString('eatgym_recent_blogs_$suffix');
+      final recipesJson = prefs.getString('eatgym_recent_recipes_$suffix');
+
+      List<Map<String, dynamic>> loadedBlogs = [];
+      if (blogsJson != null && blogsJson.isNotEmpty) {
+        final List<dynamic> dec = jsonDecode(blogsJson);
+        loadedBlogs = dec.map((e) => Map<String, dynamic>.from(e)).toList();
+      }
+      if (loadedBlogs.isEmpty && _blogAccounts.isNotEmpty) {
+        loadedBlogs = _blogAccounts.take(3).toList();
+      }
+
+      List<Map<String, dynamic>> loadedRecipes = [];
+      if (recipesJson != null && recipesJson.isNotEmpty) {
+        final List<dynamic> dec = jsonDecode(recipesJson);
+        loadedRecipes = dec.map((e) => Map<String, dynamic>.from(e)).toList();
+      }
+      if (loadedRecipes.isEmpty && _results.isNotEmpty) {
+        loadedRecipes = _results.take(5).toList();
+      }
+
+      if (mounted) {
+        setState(() {
+          _recentBlogs = loadedBlogs.take(3).toList();
+          _recentRecipes = loadedRecipes.take(6).toList();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveRecentBlog(Map<String, dynamic> acc) async {
+    try {
+      final uname = (acc['username'] ?? '').toString().toLowerCase();
+      _recentBlogs.removeWhere((b) => (b['username'] ?? '').toString().toLowerCase() == uname);
+      _recentBlogs.insert(0, acc);
+      if (_recentBlogs.length > 3) {
+        _recentBlogs = _recentBlogs.take(3).toList();
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final suffix = await ApiService.getAccountStorageSuffix();
+      await prefs.setString('eatgym_recent_blogs_$suffix', jsonEncode(_recentBlogs));
+    } catch (_) {}
+  }
+
+  Future<void> _saveRecentRecipe(Map<String, dynamic> item) async {
+    try {
+      final title = (item['title'] ?? '').toString().toLowerCase();
+      _recentRecipes.removeWhere((r) => (r['title'] ?? '').toString().toLowerCase() == title);
+      _recentRecipes.insert(0, {
+        'id': item['id'],
+        'title': item['title'],
+        'author': item['author'],
+        'calories': item['calories'],
+        'protein': item['protein'],
+        'carbs': item['carbs'],
+        'fat': item['fat'],
+        'image': item['image'],
+      });
+      if (_recentRecipes.length > 6) {
+        _recentRecipes = _recentRecipes.take(6).toList();
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final suffix = await ApiService.getAccountStorageSuffix();
+      await prefs.setString('eatgym_recent_recipes_$suffix', jsonEncode(_recentRecipes));
+    } catch (_) {}
+  }
+
+  Widget _buildRecipeSuggestionTile(Map<String, dynamic> item, bool isDark) {
+    final title = (item['title'] ?? '').toString();
+    final author = (item['author'] ?? 'EatGym Kitchen').toString();
+    final calories = item['calories'] ?? 350;
+    final protein = (item['protein'] as num?)?.round() ?? 30;
+    final image = item['image']?.toString();
+
+    return InkWell(
+      onTap: () {
+        _saveRecentRecipe(item);
+        FocusManager.instance.primaryFocus?.unfocus();
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => CookingTimerScreen(
+              recipe: {
+                'id': item['id'],
+                'title': title,
+                'calories': calories,
+                'protein': item['protein'] ?? 30.0,
+                'carbs': item['carbs'] ?? 20.0,
+                'fat': item['fat'] ?? 8.0,
+                'time': 20,
+                'cooking_time_min': 20,
+              },
+            ),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                border: Border.all(
+                  color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                  width: 1,
+                ),
+              ),
+              child: Icon(
+                Icons.search_rounded,
+                size: 20,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$author • $calories kcal • ${protein}g đạm',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            ClipOval(
+              child: (image != null && image.startsWith('http'))
+                  ? Image.network(
+                      image,
+                      width: 42,
+                      height: 42,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 42,
+                        height: 42,
+                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                        child: const Icon(Icons.restaurant, size: 18, color: Colors.grey),
+                      ),
+                    )
+                  : Container(
+                      width: 42,
+                      height: 42,
+                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                      child: const Icon(Icons.restaurant, size: 18, color: Colors.grey),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlogAccountTile(Map<String, dynamic> acc, bool isDark) {
+    final fullName = (acc['fullName'] ?? 'Gymer EatGym').toString();
+    final username = (acc['username'] ?? 'gymer').toString();
+    final bio = (acc['bio'] ?? '').toString();
+    final avatar = acc['avatar']?.toString();
+    final postsCount = (acc['postsCount'] as int?) ?? 0;
+
+    return InkWell(
+      onTap: () {
+        _saveRecentBlog(acc);
+        FocusManager.instance.primaryFocus?.unfocus();
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ProfileScreen(
+              authorData: {
+                'authorName': fullName,
+                'username': username,
+                'authorAvatar': avatar ?? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+                'bio': bio,
+              },
+            ),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 22,
+              backgroundColor: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+              backgroundImage: (avatar != null && avatar.startsWith('http')) ? NetworkImage(avatar) : null,
+              child: (avatar == null || !avatar.startsWith('http'))
+                  ? Icon(
+                      Icons.person_rounded,
+                      size: 24,
+                      color: isDark ? Colors.white70 : const Color(0xFF64748B),
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          username,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                      if (postsCount > 0) ...[
+                        const SizedBox(width: 4),
+                        const Icon(Icons.verified_rounded, color: Color(0xFF3B82F6), size: 15),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    postsCount > 0 ? '$fullName • $postsCount công thức' : fullName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 12.5,
+                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -801,65 +1205,278 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               physics: const BouncingScrollPhysics(),
             slivers: [
-              // 1. THANH TÌM KIẾM TƯƠNG TÁC (Interactive Search Input Bar - fill: #ECF5FE)
+              // 1. THANH TÌM KIẾM TƯƠNG TÁC (Có nút Quay lại bên trái khi đang mở chế độ tìm kiếm)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Container(
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                  child: Row(
+                    children: [
+                      if (_isSuggesting) ...[
+                        GestureDetector(
+                          onTap: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            _searchController.clear();
+                            setState(() => _isSuggesting = false);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: Icon(
+                              Icons.arrow_back_rounded,
+                              size: 26,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                      ],
+                      Expanded(
+                        child: Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                              width: 1,
+                            ),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.search_rounded,
+                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                                size: 20,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: _searchController,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w500,
+                                    color: isDark ? Colors.white : const Color(0xFF000000),
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: 'Tìm kiếm công thức, món ăn, gymer...',
+                                    hintStyle: GoogleFonts.inter(
+                                      fontSize: 14,
+                                      color: isDark ? const Color(0xFF64748B) : const Color(0xFF5B5F63),
+                                    ),
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                  ),
+                                  onTap: () {
+                                    if (!_isSuggesting) {
+                                      setState(() => _isSuggesting = true);
+                                    }
+                                  },
+                                  onChanged: (val) {
+                                    _searchDebounce?.cancel();
+                                    _searchDebounce = Timer(const Duration(milliseconds: 100), () {
+                                      if (mounted) {
+                                        setState(() {
+                                          _isSuggesting = true;
+                                        });
+                                      }
+                                    });
+                                  },
+                                  onSubmitted: (_) {
+                                    FocusManager.instance.primaryFocus?.unfocus();
+                                    setState(() => _isSuggesting = false);
+                                  },
+                                ),
+                              ),
+                              if (_searchController.text.isNotEmpty)
+                                GestureDetector(
+                                  onTap: () {
+                                    _searchController.clear();
+                                    setState(() => _isSuggesting = true);
+                                  },
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // DANH SÁCH ĐỀ XUẤT NHANH KHI CHỌN VÀO THANH TÌM KIẾM (Chuẩn Instagram / TikTok như Ảnh mẫu)
+              if (_isSuggesting) ...[
+                if (_searchController.text.trim().isEmpty) ...[
+                  // KHI CHƯA NHẬP GÌ: Hiển thị 3 Blog tìm kiếm gần đây ở trên + Tên các công thức tìm kiếm gần đây ở dưới
+                  if ((_recentBlogs.isNotEmpty ? _recentBlogs : _blogAccounts).isNotEmpty)
+                    SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final blogs = _recentBlogs.isNotEmpty ? _recentBlogs : _blogAccounts;
+                          return _buildBlogAccountTile(blogs[index], isDark);
+                        },
+                        childCount: (_recentBlogs.isNotEmpty ? _recentBlogs : _blogAccounts).length > 3
+                            ? 3
+                            : (_recentBlogs.isNotEmpty ? _recentBlogs : _blogAccounts).length,
+                      ),
+                    ),
+                  if ((_recentRecipes.isNotEmpty ? _recentRecipes : _results).isNotEmpty)
+                    SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final recs = _recentRecipes.isNotEmpty ? _recentRecipes : _results;
+                          return _buildRecipeSuggestionTile(recs[index], isDark);
+                        },
+                        childCount: (_recentRecipes.isNotEmpty ? _recentRecipes : _results).length > 6
+                            ? 6
+                            : (_recentRecipes.isNotEmpty ? _recentRecipes : _results).length,
+                      ),
+                    ),
+                ] else ...[
+                  // KHI ĐANG GÕ TỪ KHÓA: Đề xuất công thức trùng tên ở trên + tài khoản Blog trùng tên ở dưới
+                  if (_filteredResults.isNotEmpty)
+                    SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => _buildRecipeSuggestionTile(_filteredResults[index], isDark),
+                        childCount: _filteredResults.length > 4 ? 4 : _filteredResults.length,
+                      ),
+                    ),
+                  if (_matchingBlogAccounts.isNotEmpty)
+                    SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => _buildBlogAccountTile(_matchingBlogAccounts[index], isDark),
+                        childCount: _matchingBlogAccounts.length > 6 ? 6 : _matchingBlogAccounts.length,
+                      ),
+                    ),
+                  SliverToBoxAdapter(
+                    child: InkWell(
+                      onTap: () {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        setState(() => _isSuggesting = false);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        child: Row(
+                          children: [
+                            Icon(Icons.manage_search_rounded, size: 20, color: primaryAccent),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Xem tất cả kết quả cho "${_searchController.text.trim()}"',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: primaryAccent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ] else ...[
+              // 1.5 THANH CHUYỂN 2 TAB: TRÁI (TÌM KIẾM CÔNG THỨC) | PHẢI (TÌM KIẾM BLOG)
+              SliverToBoxAdapter(
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
                         width: 1,
                       ),
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.search_rounded,
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
-                          size: 22,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: _searchController,
-                            style: GoogleFonts.inter(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: isDark ? Colors.white : const Color(0xFF000000),
-                            ),
-                            decoration: InputDecoration(
-                              hintText: 'Tìm kiếm công thức, món ăn, gymer...',
-                              hintStyle: GoogleFonts.inter(
-                                fontSize: 14,
-                                color: isDark ? const Color(0xFF64748B) : const Color(0xFF5B5F63),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() => _searchTabIndex = 0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: _searchTabIndex == 0
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
                               ),
-                              border: InputBorder.none,
-                              isDense: true,
                             ),
-                            onChanged: (val) {
-                              setState(() {});
-                            },
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.notes_rounded,
+                                  size: 22,
+                                  color: _searchTabIndex == 0
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Công thức',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: _searchTabIndex == 0 ? FontWeight.w700 : FontWeight.w500,
+                                    color: _searchTabIndex == 0
+                                        ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        if (_searchController.text.isNotEmpty)
-                          GestureDetector(
-                            onTap: () {
-                              _searchController.clear();
-                              setState(() {});
-                            },
-                            child: Icon(
-                              Icons.close_rounded,
-                              size: 18,
-                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                      ),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() => _searchTabIndex = 1),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: _searchTabIndex == 1
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 22,
+                                  color: _searchTabIndex == 1
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Blog',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: _searchTabIndex == 1 ? FontWeight.w700 : FontWeight.w500,
+                                    color: _searchTabIndex == 1
+                                        ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                      ],
-                    ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -1138,43 +1755,137 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                 ),
               ),
 
-              // 7. DANH SÁCH THẺ MÓN ĂN (Results Cards Stack)
-              if (_filteredResults.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          Icon(
-                            Icons.search_off_rounded,
-                            size: 48,
-                            color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+              // 7. NỘI DUNG THEO TAB ĐANG CHỌN (0: Công thức + Top 3 Blog trùng tên, 1: Tìm kiếm Blog)
+              if (_searchTabIndex == 1) ...[
+                if (_matchingBlogAccounts.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: Text(
+                          'Không tìm thấy Blog / tác giả phù hợp',
+                          style: GoogleFonts.inter(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
                           ),
-                          const SizedBox(height: 12),
+                        ),
+                      ),
+                    ),
+                  )
+                else ...[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                      child: Text(
+                        'Tài khoản & Blog (${_matchingBlogAccounts.length})',
+                        style: GoogleFonts.inter(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) => _buildBlogAccountTile(_matchingBlogAccounts[index], isDark),
+                      childCount: _matchingBlogAccounts.length,
+                    ),
+                  ),
+                ],
+              ] else ...[
+                // Tab Trái (Công thức): Nếu đang gõ từ khóa và có Blog trùng tên -> hiện Top 3 Blog lên đầu như Ảnh 2
+                if (_searchController.text.trim().isNotEmpty && _matchingBlogAccounts.isNotEmpty) ...[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
                           Text(
-                            'Không tìm thấy công thức phù hợp',
+                            'Tài khoản Blog',
                             style: GoogleFonts.inter(
                               fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
                             ),
                           ),
+                          if (_matchingBlogAccounts.length > 3)
+                            GestureDetector(
+                              onTap: () => setState(() => _searchTabIndex = 1),
+                              child: Text(
+                                'Xem tất cả (${_matchingBlogAccounts.length})',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: primaryAccent,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
                   ),
-                )
-              else
-                SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final item = _displayedResults[index];
-                      return _buildRecipeCard(item, isDark);
-                    },
-                    childCount: _displayedResults.length,
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) => _buildBlogAccountTile(_matchingBlogAccounts[index], isDark),
+                      childCount: _matchingBlogAccounts.length > 3 ? 3 : _matchingBlogAccounts.length,
+                    ),
                   ),
-                ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                      child: Text(
+                        'Công thức',
+                        style: GoogleFonts.inter(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (_filteredResults.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.search_off_rounded,
+                              size: 48,
+                              color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Không tìm thấy công thức phù hợp',
+                              style: GoogleFonts.inter(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final item = _displayedResults[index];
+                        return _buildRecipeCard(item, isDark);
+                      },
+                      childCount: _displayedResults.length,
+                    ),
+                  ),
+              ],
+              ],
 
               const SliverToBoxAdapter(child: SizedBox(height: 32)),
             ],
@@ -1315,6 +2026,29 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Badge nhãn & Danh mục & Thời gian đăng
+                    if (!DietarySafetyService.checkTextSafety(
+                      title: (item['title'] ?? '').toString(),
+                      ingredients: item['ingredientsText'] != null ? [item['ingredientsText']] : null,
+                      description: item['description']?.toString(),
+                      activeAllergies: _activeAllergies,
+                      activeMedical: _activeMedical,
+                    ).isSafe) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                        ),
+                        child: Text(
+                          '⚠️ ${DietarySafetyService.checkTextSafety(title: (item['title'] ?? '').toString(), ingredients: item['ingredientsText'] != null ? [item['ingredientsText']] : null, description: item['description']?.toString(), activeAllergies: _activeAllergies, activeMedical: _activeMedical).allWarnings.first}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C)),
+                        ),
+                      ),
+                    ],
                     Row(
                       children: [
                         Container(

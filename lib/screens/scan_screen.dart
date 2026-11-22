@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart';
 import '../models/recipe.dart';
 import '../services/ai/ai_service_factory.dart';
+import '../services/ai/dietary_safety_service.dart';
 import '../services/ai/food_recognition_service.dart';
 import '../services/ai/ingredient_normalizer.dart';
 import '../services/ai/meal_recommendation_service.dart';
@@ -40,6 +41,9 @@ class _ScanScreenState extends State<ScanScreen> {
   String? _dishSuggestion;
   int _userMealLimitKcal = 750; // Hạn mức 1 bữa ăn mặc định (~35% TDEE)
   String _userGoal = 'Tăng cơ';
+  List<String> _activeAllergies = [];
+  List<String> _activeMedical = [];
+  SafetyCheckResult? _scanSafetyResult;
 
   int _totalKcal = 0;
   double _totalProtein = 0;
@@ -63,20 +67,32 @@ class _ScanScreenState extends State<ScanScreen> {
 
   Future<void> _loadUserProfile() async {
     try {
+      final safety = await DietarySafetyService.loadUserSafetyProfile();
+      _activeAllergies = safety['allergies'] ?? [];
+      _activeMedical = safety['medical'] ?? [];
+
       final profile = await ApiService.getProfile() ?? await ApiService.getLocalProfile();
       if (profile != null) {
         final double tdee = (profile['tdeeKcal'] as num?)?.toDouble() ?? 2200;
         final goal = profile['fitnessGoal']?.toString() ?? 'Tăng cơ';
-        double target = tdee;
-        if (goal.contains('Tăng')) {
-          target = tdee + 300;
-        } else if (goal.contains('Giảm')) {
-          target = tdee - 400;
+        final goalLower = goal.toLowerCase();
+
+        // Ưu tiên lấy đúng calo mục tiêu đã lưu trong targetMacros
+        double target = (profile['targetMacros']?['calories'] as num?)?.toDouble() ?? 0;
+        if (target <= 0) {
+          target = tdee;
+          if (goalLower.contains('tăng') && goalLower.contains('giảm')) {
+            target = tdee - 150; // Tăng cơ giảm mỡ (Recomp)
+          } else if (goalLower.contains('giảm') || goalLower.contains('fat') || goalLower.contains('cut')) {
+            target = tdee - 450;
+          } else if (goalLower.contains('tăng') || goalLower.contains('muscle') || goalLower.contains('bulk')) {
+            target = tdee + 350;
+          }
         }
         if (mounted) {
           setState(() {
             _userGoal = goal;
-            // Một bữa ăn chính thường chiếm khoảng 30% - 35% tổng calo trong ngày
+            // Một bữa ăn chính thường chiếm khoảng 35% tổng calo trong ngày
             _userMealLimitKcal = (target * 0.35).round();
           });
         }
@@ -97,6 +113,7 @@ class _ScanScreenState extends State<ScanScreen> {
         _detectedDishName = null;
         _detectedGrams = null;
         _dishSuggestion = null;
+        _scanSafetyResult = null;
         _totalKcal = 0;
         _totalProtein = 0;
         _totalCarbs = 0;
@@ -120,6 +137,17 @@ class _ScanScreenState extends State<ScanScreen> {
               : <String>[];
           final suggestion = dishData['suggestion']?.toString() ?? 'Bữa ăn cân đối chuẩn macro Gymer.';
 
+          final safety = await DietarySafetyService.loadUserSafetyProfile();
+          _activeAllergies = safety['allergies'] ?? [];
+          _activeMedical = safety['medical'] ?? [];
+          final safetyRes = DietarySafetyService.checkTextSafety(
+            title: dishName,
+            ingredients: ingList,
+            description: suggestion,
+            activeAllergies: _activeAllergies,
+            activeMedical: _activeMedical,
+          );
+
           setState(() {
             _detectedDishName = dishName;
             _detectedGrams = grams;
@@ -129,6 +157,7 @@ class _ScanScreenState extends State<ScanScreen> {
             _totalFat = fat;
             _detectedIngredients = ingList;
             _dishSuggestion = suggestion;
+            _scanSafetyResult = safetyRes;
             _isLoading = false;
           });
         } else {
@@ -158,11 +187,31 @@ class _ScanScreenState extends State<ScanScreen> {
             fat += f;
           }
 
+          final safety = await DietarySafetyService.loadUserSafetyProfile();
+          _activeAllergies = safety['allergies'] ?? [];
+          _activeMedical = safety['medical'] ?? [];
+          final detectedIngNames = result.recognizedIngredients.map((r) => r.foodName).toList();
+          final ingSafetyRes = DietarySafetyService.checkTextSafety(
+            title: '',
+            ingredients: detectedIngNames,
+            activeAllergies: _activeAllergies,
+            activeMedical: _activeMedical,
+          );
+
+          // Lọc ưu tiên các công thức an toàn với dị ứng & bệnh lý
+          final safeRecipes = result.recipes.where((r) {
+            return DietarySafetyService.checkTextSafety(
+              title: r.name,
+              ingredients: r.ingredients,
+              activeAllergies: _activeAllergies,
+              activeMedical: _activeMedical,
+            ).isSafe;
+          }).toList();
+
           setState(() {
-            _recommendedRecipes = result.recipes;
-            _detectedIngredients = result.recognizedIngredients
-                .map((r) => r.foodName)
-                .toList();
+            _recommendedRecipes = safeRecipes.isNotEmpty ? safeRecipes : result.recipes;
+            _detectedIngredients = detectedIngNames;
+            _scanSafetyResult = ingSafetyRes;
             _totalKcal = kcal;
             _totalProtein = pro;
             _totalCarbs = carbs;
@@ -271,64 +320,72 @@ class _ScanScreenState extends State<ScanScreen> {
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        title: Column(
-          children: [
-            const Text(
-              'CÔNG THỨC GỢI Ý',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                color: Color(0xFF111827),
-                fontSize: 14,
-                letterSpacing: 1.5,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final bg = isDark ? const Color(0xFF1E293B) : Colors.white;
+        final boxBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF3F4F6);
+        final textCol = isDark ? Colors.white : const Color(0xFF111827);
+        final borderCol = isDark ? const Color(0xFF475569) : const Color(0xFF9CA3AF);
+
+        return AlertDialog(
+          backgroundColor: bg,
+          surfaceTintColor: bg,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          title: Column(
+            children: [
+              Text(
+                'CÔNG THỨC GỢI Ý',
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: textCol,
+                  fontSize: 14,
+                  letterSpacing: 1.5,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(width: 30, height: 2, color: isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB)),
+            ],
+          ),
+          contentPadding: const EdgeInsets.all(10),
+          content: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+            decoration: BoxDecoration(
+              color: boxBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border(
+                left: BorderSide(color: borderCol, width: 2),
+                right: BorderSide(color: borderCol, width: 2),
               ),
             ),
-            const SizedBox(height: 8),
-            Container(width: 30, height: 2, color: const Color(0xFFE5E7EB)),
-          ],
-        ),
-        contentPadding: const EdgeInsets.all(10),
-        content: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF3F4F6),
-            borderRadius: BorderRadius.circular(8),
-            border: const Border(
-              left: BorderSide(color: Color(0xFF9CA3AF), width: 2),
-              right: BorderSide(color: Color(0xFF9CA3AF), width: 2),
+            width: MediaQuery.of(ctx).size.width,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: _recommendedRecipes.length,
+              itemBuilder: (context, index) {
+                final recipe = _recommendedRecipes[index];
+                final duration = recipe.durationMinutes ?? 10;
+                final infoText = recipe.ingredients.isNotEmpty
+                    ? "$duration phút • ${recipe.ingredients.length} nguyên liệu"
+                    : "$duration phút";
+
+                return _buildRecipeItem(
+                  title: recipe.name,
+                  info: infoText,
+                  tag: index == 0 ? "Phù hợp nhất" : "Gợi ý",
+                  onTap: () => _showRecipeDetailDialog(recipe),
+                );
+              },
             ),
           ),
-          width: MediaQuery.of(context).size.width,
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: _recommendedRecipes.length,
-            itemBuilder: (context, index) {
-              final recipe = _recommendedRecipes[index];
-              final duration = recipe.durationMinutes ?? 10;
-              final infoText = recipe.ingredients.isNotEmpty
-                  ? "$duration phút • ${recipe.ingredients.length} nguyên liệu"
-                  : "$duration phút";
-
-              return _buildRecipeItem(
-                title: recipe.name,
-                info: infoText,
-                tag: index == 0 ? "Phù hợp nhất" : "Gợi ý",
-                onTap: () => _showRecipeDetailDialog(recipe),
-              );
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('ĐÓNG', style: TextStyle(color: Color(0xFF111827), fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('ĐÓNG', style: TextStyle(color: textCol, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -441,10 +498,10 @@ class _ScanScreenState extends State<ScanScreen> {
                           'instructions': recipe.steps.join('\n'),
                           'steps': recipe.steps,
                           'ingredients': displayIngredients,
-                          'kcal': _totalKcal > 0 ? _totalKcal : 380,
-                          'protein': _totalProtein > 0 ? _totalProtein.round() : 35,
-                          'carbs': _totalCarbs > 0 ? _totalCarbs.round() : 35,
-                          'fat': _totalFat > 0 ? _totalFat.round() : 10,
+                          'kcal': recipe.kcal ?? (_totalKcal > 0 ? _totalKcal : 380),
+                          'protein': recipe.protein ?? (_totalProtein > 0 ? _totalProtein.round() : 35),
+                          'carbs': recipe.carbs ?? (_totalCarbs > 0 ? _totalCarbs.round() : 35),
+                          'fat': recipe.fat ?? (_totalFat > 0 ? _totalFat.round() : 10),
                         },
                       ),
                     ),
@@ -1175,6 +1232,7 @@ class _ScanScreenState extends State<ScanScreen> {
         oldMealKcal: oldMealKcal,
         targetDayKcal: targetDayKcal,
         exceedsTarget: exceedsTarget,
+        excessKcal: excessKcal,
         adjustedMeals: adjustedSubsequentMeals,
         totalReducedKcal: totalReducedKcal,
       );
@@ -1188,13 +1246,23 @@ class _ScanScreenState extends State<ScanScreen> {
     required int oldMealKcal,
     required int targetDayKcal,
     required bool exceedsTarget,
+    required int excessKcal,
     required List<MealPlan> adjustedMeals,
     required int totalReducedKcal,
   }) {
     showDialog(
       context: context,
       builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final warnBg = isDark ? const Color(0xFF431407) : const Color(0xFFFFF7ED);
+        final warnBorder = isDark ? const Color(0xFFEA580C) : const Color(0xFFFDBA74);
+        final warnText = isDark ? const Color(0xFFFDBA74) : const Color(0xFF7C2D12);
+        final okBg = isDark ? const Color(0xFF052E16) : const Color(0xFFF0FDF4);
+        final okBorder = isDark ? const Color(0xFF16A34A) : const Color(0xFF86EFAC);
+        final okText = isDark ? const Color(0xFF86EFAC) : const Color(0xFF166534);
+
         return AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Row(
             children: [
@@ -1207,10 +1275,14 @@ class _ScanScreenState extends State<ScanScreen> {
                 child: const Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A), size: 24),
               ),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Đã Cập Nhật Kế Hoạch!',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
                 ),
               ),
             ],
@@ -1222,12 +1294,16 @@ class _ScanScreenState extends State<ScanScreen> {
               children: [
                 Text(
                   '🍽️ Đã thay thế $selectedMealName bằng món:',
-                  style: const TextStyle(fontSize: 13, color: Colors.grey),
+                  style: TextStyle(fontSize: 13, color: isDark ? const Color(0xFF94A3B8) : Colors.grey),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '$scannedName ($scannedKcal kcal)',
-                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 const Divider(),
@@ -1237,9 +1313,9 @@ class _ScanScreenState extends State<ScanScreen> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF7ED),
+                      color: warnBg,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFDBA74)),
+                      border: Border.all(color: warnBorder),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1248,13 +1324,13 @@ class _ScanScreenState extends State<ScanScreen> {
                           children: [
                             const Icon(Icons.auto_fix_high_rounded, color: Color(0xFFEA580C), size: 18),
                             const SizedBox(width: 6),
-                            const Expanded(
+                            Expanded(
                               child: Text(
                                 'TỰ ĐỘNG CÂN BẰNG CALO',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFFC2410C),
+                                  color: isDark ? const Color(0xFFFDBA74) : const Color(0xFFC2410C),
                                 ),
                               ),
                             ),
@@ -1274,7 +1350,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         const SizedBox(height: 6),
                         Text(
                           'Món ăn mới nạp nhiều hơn (${scannedKcal - oldMealKcal} kcal). AI đã tự động cắt giảm khẩu phần các bữa sau để tổng calo ngày đạt đúng hạn mức $targetDayKcal kcal (không vượt mục tiêu):',
-                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF7C2D12), height: 1.35),
+                          style: TextStyle(fontSize: 11.5, color: warnText, height: 1.35),
                         ),
                         const SizedBox(height: 8),
                         ...adjustedMeals.map((adj) => Padding(
@@ -1285,7 +1361,7 @@ class _ScanScreenState extends State<ScanScreen> {
                               Expanded(
                                 child: Text(
                                   '${_mealLabel(adj.mealType)}: còn ${adj.kcal} kcal',
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF9A3412)),
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: warnText),
                                 ),
                               ),
                             ],
@@ -1294,13 +1370,35 @@ class _ScanScreenState extends State<ScanScreen> {
                       ],
                     ),
                   ),
+                ] else if (exceedsTarget) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: warnBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: warnBorder),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.warning_amber_rounded, color: Color(0xFFEA580C), size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Tổng calo hôm nay đang vượt mục tiêu +$excessKcal kcal (hạn mức $targetDayKcal kcal). Vì đây là bữa cuối ngày, bạn có thể vào mục Bù trừ Calo để chia đều phần dư sang ngày mai!',
+                            style: TextStyle(fontSize: 12, color: warnText, fontWeight: FontWeight.w500, height: 1.35),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ] else ...[
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF0FDF4),
+                      color: okBg,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFF86EFAC)),
+                      border: Border.all(color: okBorder),
                     ),
                     child: Row(
                       children: [
@@ -1309,7 +1407,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         Expanded(
                           child: Text(
                             'Tổng calo hôm nay không vượt mục tiêu ($targetDayKcal kcal). Các bữa ăn tiếp theo được giữ nguyên!',
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF166534), fontWeight: FontWeight.w500),
+                            style: TextStyle(fontSize: 12, color: okText, fontWeight: FontWeight.w500),
                           ),
                         ),
                       ],
@@ -1817,6 +1915,54 @@ class _ScanScreenState extends State<ScanScreen> {
                         ),
                       ],
                     ),
+
+                    // CẢNH BÁO DỊ ỨNG & BỆNH LÝ (Áp dụng cho cả Quét đĩa món ăn & Quét nguyên liệu)
+                    if (_scanSafetyResult != null && !_scanSafetyResult!.isSafe) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFFCA5A5), width: 1.5),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.health_and_safety_rounded, color: Color(0xFFDC2626), size: 19),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'CẢNH BÁO DỊ ỨNG & BỆNH LÝ',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFFB91C1C),
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ..._scanSafetyResult!.allWarnings.map((w) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 3),
+                                  child: Text(
+                                    '• $w',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF991B1B),
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                )),
+                          ],
+                        ),
+                      ),
+                    ],
 
                     // THẺ KIỂM TRA & CẢNH BÁO VƯỢT NGƯỠNG BỮA ĂN (Dành riêng cho Chế độ Đĩa Món Ăn)
                     if (_isDishMode && _totalKcal > 0) ...[

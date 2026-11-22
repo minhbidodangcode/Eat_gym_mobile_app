@@ -9,6 +9,7 @@ import '../theme/app_theme.dart';
 import 'cooking_timer_screen.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
+import '../services/ai/dietary_safety_service.dart';
 import '../services/ai/ingredient_normalizer.dart';
 import 'profile_screen.dart';
 
@@ -316,17 +317,16 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
   }
 
 
-  static const String _savedRecipesKey = 'eatgym_saved_recipes_ids_v1';
-  static const String _likedRecipesKey = 'eatgym_liked_recipes_ids_v1';
-
   String _selectedFilter = 'Tất cả';
+  int _visibleFeedCount = 30;
   bool _isLoading = true;
   List<Map<String, dynamic>> _feedPosts = [];
   final Set<String> _likedRecipeIds = {};
   final Set<String> _savedRecipeIds = {};
   final Map<String, List<Map<String, String>>> _commentsMap = {};
-  static const String _userPostsKey = 'eatgym_user_created_recipes_v2';
   List<Map<String, dynamic>> _userPosts = [];
+  List<String> _activeAllergies = [];
+  List<String> _activeMedical = [];
 
   // Getters & helper methods cho ProfileScreen (Instagram profile)
   List<Map<String, dynamic>> get userPosts => _userPosts;
@@ -340,6 +340,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
       _feedPosts.removeWhere((p) => p['id'] == id);
     });
     _saveUserPosts();
+    ApiService.deleteCommunityPost(id);
   }
   void toggleSaveRecipe(String id, String title) => _toggleSave(id, title);
   void toggleLikeRecipe(String id) => _toggleLike(id);
@@ -375,56 +376,42 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
   Future<void> _loadSavedAndLikedState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedList = prefs.getStringList(_savedRecipesKey) ?? [];
-      final likedList = prefs.getStringList(_likedRecipesKey) ?? [];
-      
-      // Tải các công thức do người dùng tự đăng
-      final userPostsJson = prefs.getString(_userPostsKey);
+      final suffix = await ApiService.getAccountStorageSuffix();
+      final savedKey = 'eatgym_saved_recipes_ids_$suffix';
+      final likedKey = 'eatgym_liked_recipes_ids_$suffix';
+      final userPostsKey = 'eatgym_user_created_recipes_$suffix';
+
+      final savedList = prefs.getStringList(savedKey) ?? [];
+      final likedList = prefs.getStringList(likedKey) ?? [];
+      final commentsJson = prefs.getString('eatgym_recipe_comments_v1');
+      if (commentsJson != null && commentsJson.isNotEmpty) {
+        try {
+          final Map<String, dynamic> decodedComments = jsonDecode(commentsJson);
+          _commentsMap.clear();
+          decodedComments.forEach((k, v) {
+            if (v is List) {
+              _commentsMap[k] = v.map((e) => Map<String, String>.from(e)).toList();
+            }
+          });
+        } catch (_) {}
+      }
+
+      // Chỉ tải các công thức do chính tài khoản hiện tại tự đăng
+      final userPostsJson = prefs.getString(userPostsKey);
       List<Map<String, dynamic>> loadedUserPosts = [];
       if (userPostsJson != null && userPostsJson.isNotEmpty) {
         final List<dynamic> decoded = jsonDecode(userPostsJson);
         loadedUserPosts = decoded.map((e) => Map<String, dynamic>.from(e)).toList();
-      } else {
-        // Pre-seed 1 bài đăng mẫu ban đầu của người dùng để giao diện luôn đầy đặn
-        loadedUserPosts = [
-          {
-            'id': 'user_recipe_sample_1',
-            'title': 'Ức gà áp chảo sốt bơ tỏi của tôi',
-            'time': 20,
-            'difficulty': 'Dễ',
-            'kcal': 360,
-            'protein': 44,
-            'carbs': 8,
-            'fat': 10,
-            'image': 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=800',
-            'description': 'Công thức bí quyết áp chảo lửa vừa giúp ức gà giữ trọn độ mềm mọng nước, không bị khô xơ!',
-            'authorName': 'Bạn (Gymer)',
-            'authorAvatar': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-            'authorBadge': 'Gymer Tác Giả',
-            'location': 'EatGym Kitchen • Bếp Của Tôi',
-            'postedTime': '1 ngày trước',
-            'isMine': true,
-            'baseLikes': 38,
-            'commentsCount': 6,
-            'ingredients': [
-              {'name': 'Ức gà tươi', 'amount': '250', 'unit': 'g'},
-              {'name': 'Bơ lạt', 'amount': '15', 'unit': 'g'},
-              {'name': 'Tỏi băm & tiêu', 'amount': '2', 'unit': 'tép'},
-            ],
-            'steps': [
-              {'step': 'Khứa nhẹ bề mặt ức gà, ướp tiêu muối trong 5 phút.', 'timeMinutes': 5},
-              {'step': 'Làm nóng chảo, áp chảo mỗi mặt 4-5 phút cho vàng giòn.', 'timeMinutes': 10},
-              {'step': 'Cho bơ tỏi vào rưới đều lên bề mặt và tắt bếp.', 'timeMinutes': 5},
-            ],
-            'tips': 'Áp chảo lửa vừa, để gà nghỉ 2 phút trước khi thái để nước cốt ngấm đều thớ thịt.',
-          }
-        ];
-        await prefs.setString(_userPostsKey, jsonEncode(loadedUserPosts));
       }
 
+      if (!mounted) return;
       setState(() {
-        _savedRecipeIds.addAll(savedList);
-        _likedRecipeIds.addAll(likedList);
+        _savedRecipeIds
+          ..clear()
+          ..addAll(savedList);
+        _likedRecipeIds
+          ..clear()
+          ..addAll(likedList);
         _userPosts = loadedUserPosts;
       });
     } catch (_) {}
@@ -433,7 +420,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
   Future<void> _saveUserPosts() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_userPostsKey, jsonEncode(_userPosts));
+      final suffix = await ApiService.getAccountStorageSuffix();
+      await prefs.setString('eatgym_user_created_recipes_$suffix', jsonEncode(_userPosts));
       RecipeSearchScreen.postsRevisionNotifier.value++;
     } catch (_) {}
   }
@@ -441,8 +429,9 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
   Future<void> _saveState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_savedRecipesKey, _savedRecipeIds.toList());
-      await prefs.setStringList(_likedRecipesKey, _likedRecipeIds.toList());
+      final suffix = await ApiService.getAccountStorageSuffix();
+      await prefs.setStringList('eatgym_saved_recipes_ids_$suffix', _savedRecipeIds.toList());
+      await prefs.setStringList('eatgym_liked_recipes_ids_$suffix', _likedRecipeIds.toList());
     } catch (_) {}
   }
 
@@ -523,7 +512,12 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
   Future<void> _loadFeed() async {
     setState(() => _isLoading = true);
     try {
-      final apiRecipes = await ApiService.getRecipes();
+      final safety = await DietarySafetyService.loadUserSafetyProfile();
+      _activeAllergies = safety['allergies'] ?? [];
+      _activeMedical = safety['medical'] ?? [];
+
+      final apiRecipes = await ApiService.getRecipes(limit: 3000);
+      final communityPosts = await ApiService.getCommunityPosts();
       List<Map<String, dynamic>> rawList = apiRecipes;
 
       if (rawList.isEmpty) {
@@ -535,7 +529,23 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
 
       // Biến đổi các công thức thành bài đăng Instagram sống động với ảnh món ăn chuẩn 100%
       final enriched = _enrichRecipesToInstagramPosts(diversifiedList);
-      _feedPosts = [..._userPosts, ...enriched];
+
+      // Hợp nhất bài blog cộng đồng từ Docker DB (tránh trùng với _userPosts)
+      final myIds = _userPosts.map((p) => p['id']?.toString()).toSet();
+      final otherCommunityPosts = communityPosts
+          .where((p) => !myIds.contains(p['id']?.toString()))
+          .map((p) => {
+                ...p,
+                'isMine': false,
+                'authorBadge': 'Gymer Cộng Đồng',
+                'location': 'EatGym Kitchen • Cộng Đồng',
+                'postedTime': 'Cộng đồng',
+                'baseLikes': p['likes_count'] ?? 1,
+                'commentsCount': 0,
+              })
+          .toList();
+
+      _feedPosts = [..._userPosts, ...otherCommunityPosts, ...enriched];
 
       if (mounted) {
         setState(() => _isLoading = false);
@@ -760,23 +770,46 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     final textCtrl = TextEditingController();
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final primaryAccent = SettingsService.instance.currentColor;
+    final quickReplies = ['Ngon quá! 🔥', 'Chuẩn macro Gymer 💪', 'Đã lưu công thức ❤️', 'Thay ức gà được không?'];
+
+    Future<void> submitComment(String rawText, StateSetter setSheetState) async {
+      final txt = rawText.trim();
+      if (txt.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      final userName = prefs.getString('user_custom_username') ?? prefs.getString('user_full_name') ?? 'toi_gymer';
+      setSheetState(() {
+        comments.insert(0, {'user': userName, 'text': txt});
+        _commentsMap[recipeId] = comments;
+      });
+      if (mounted) setState(() {});
+      textCtrl.clear();
+      try {
+        await prefs.setString('eatgym_recipe_comments_v1', jsonEncode(_commentsMap));
+      } catch (_) {}
+    }
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : AppColors.surface,
+      backgroundColor: isDark ? const Color(0xFF151B18) : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
+            final subCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+            final bubbleBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+
             return Container(
               height: MediaQuery.of(context).size.height * 0.72,
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 10,
                 left: 16,
                 right: 16,
-                top: 14,
+                top: 12,
               ),
               child: Column(
                 children: [
@@ -784,113 +817,159 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: AppColors.outlineVariant,
+                      color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'BÌNH LUẬN CÔNG THỨC',
+                    'BÌNH LUẬN (${comments.length})',
                     style: GoogleFonts.inter(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                      letterSpacing: 0.8,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14.5,
+                      color: textCol,
+                      letterSpacing: 0.6,
                     ),
                   ),
+                  const SizedBox(height: 2),
                   Text(
                     recipeTitle,
-                    style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+                    style: TextStyle(fontSize: 12, color: subCol),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const Divider(height: 20),
+                  const SizedBox(height: 10),
+                  Divider(height: 1, color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
 
                   // Danh sách bình luận
                   Expanded(
                     child: comments.isEmpty
-                        ? const Center(child: Text('Chưa có bình luận nào. Hãy là người đầu tiên!'))
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                    color: primaryAccent.withValues(alpha: 0.12),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(Icons.chat_bubble_outline_rounded, size: 32, color: primaryAccent),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Chưa có bình luận nào',
+                                  style: GoogleFonts.inter(fontSize: 14.5, fontWeight: FontWeight.bold, color: textCol),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Hãy chia sẻ cảm nhận hoặc hỏi thêm về món này nhé!',
+                                  style: TextStyle(fontSize: 12, color: subCol),
+                                ),
+                                const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: quickReplies.map((q) => ActionChip(
+                                    label: Text(q, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: textCol)),
+                                    backgroundColor: bubbleBg,
+                                    side: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                                    onPressed: () => submitComment(q, setSheetState),
+                                  )).toList(),
+                                ),
+                              ],
+                            ),
+                          )
                         : ListView.separated(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
                             itemCount: comments.length,
-                            separatorBuilder: (context, index) => const SizedBox(height: 12),
+                            separatorBuilder: (context, index) => const SizedBox(height: 10),
                             itemBuilder: (_, idx) {
                               final c = comments[idx];
+                              final uName = (c['user'] ?? 'U').toString();
                               return Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   CircleAvatar(
-                                    radius: 16,
-                                    backgroundColor: Colors.blueAccent.withValues(alpha: 0.2),
+                                    radius: 17,
+                                    backgroundColor: primaryAccent.withValues(alpha: 0.18),
                                     child: Text(
-                                      (c['user'] ?? 'U')[0].toUpperCase(),
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                      uName.isNotEmpty ? uName[0].toUpperCase() : 'G',
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: primaryAccent),
                                     ),
                                   ),
                                   const SizedBox(width: 10),
                                   Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        RichText(
-                                          text: TextSpan(
-                                            style: AppTypography.bodySmall(color: AppColors.onSurface),
-                                            children: [
-                                              TextSpan(
-                                                text: '${c['user']}  ',
-                                                style: const TextStyle(fontWeight: FontWeight.bold),
-                                              ),
-                                              TextSpan(text: c['text'] ?? ''),
-                                            ],
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                      decoration: BoxDecoration(
+                                        color: bubbleBg,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            uName,
+                                            style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 12.5, color: textCol),
                                           ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text('Vừa xong • Trả lời', style: TextStyle(fontSize: 11, color: Colors.grey[600])),
-                                      ],
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            c['text'] ?? '',
+                                            style: GoogleFonts.inter(fontSize: 13, color: textCol, height: 1.35),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                  const Icon(Icons.favorite_border, size: 14, color: Colors.grey),
                                 ],
                               );
                             },
                           ),
                   ),
 
-                  // Thanh gõ bình luận
+                  // Thanh gõ bình luận dạng Pill hiện đại
                   Container(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    padding: const EdgeInsets.only(top: 8, bottom: 4),
                     decoration: BoxDecoration(
-                      border: Border(top: BorderSide(color: Colors.grey.withValues(alpha: 0.2))),
+                      border: Border(top: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0))),
                     ),
                     child: Row(
                       children: [
-                        const CircleAvatar(
-                          radius: 16,
-                          backgroundColor: AppColors.primary,
-                          child: Icon(Icons.person, size: 18, color: Colors.white),
-                        ),
-                        const SizedBox(width: 10),
                         Expanded(
-                          child: TextField(
-                            controller: textCtrl,
-                            decoration: const InputDecoration(
-                              hintText: 'Thêm bình luận cho công thức này...',
-                              isDense: true,
-                              border: InputBorder.none,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: bubbleBg,
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            child: TextField(
+                              controller: textCtrl,
+                              style: TextStyle(fontSize: 13.5, color: textCol),
+                              decoration: InputDecoration(
+                                hintText: 'Viết bình luận...',
+                                hintStyle: TextStyle(fontSize: 13, color: subCol),
+                                isDense: true,
+                                border: InputBorder.none,
+                              ),
+                              onSubmitted: (val) => submitComment(val, setSheetState),
                             ),
                           ),
                         ),
-                        TextButton(
-                          onPressed: () {
-                            final txt = textCtrl.text.trim();
-                            if (txt.isNotEmpty) {
-                              setSheetState(() {
-                                comments.insert(0, {'user': 'toi_gymer', 'text': txt});
-                                _commentsMap[recipeId] = comments;
-                              });
-                              setState(() {});
-                              textCtrl.clear();
-                            }
-                          },
-                          child: const Text('Đăng', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary)),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: () => submitComment(textCtrl.text, setSheetState),
+                          borderRadius: BorderRadius.circular(22),
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: primaryAccent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+                          ),
                         ),
                       ],
                     ),
@@ -909,6 +988,50 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     final primaryAccent = SettingsService.instance.currentColor;
     final title = (recipe['title'] ?? recipe['name'] ?? 'Công thức Gymer').toString();
     final recipeUrl = 'https://eatgym.app/r/${recipe['id'] ?? 'recipe'}';
+    final imgUrl = (recipe['image'] ?? '').toString();
+    final kcal = recipe['kcal'] ?? 350;
+    final protein = recipe['protein'] ?? 30;
+    final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
+    final subCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final boxBg = isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC);
+
+    Widget buildQuickBtn({
+      required IconData icon,
+      required Color color,
+      required String label,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, color: color, size: 24),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textCol),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     showModalBottomSheet(
       context: context,
@@ -916,156 +1039,174 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Center(
                 child: Container(
-                  width: 36,
+                  width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: isDark ? Colors.white24 : Colors.grey[300],
+                    color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Text(
-                'CHIA SẺ CÔNG THỨC NẤU ĂN',
-                style: GoogleFonts.inter(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
-                ),
+                'Chia sẻ công thức',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 17, color: textCol),
               ),
-              const SizedBox(height: 4),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+              const SizedBox(height: 12),
+
+              // Thẻ Preview công thức
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: boxBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: imgUrl.startsWith('http')
+                          ? Image.network(imgUrl, width: 52, height: 52, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(width: 52, height: 52, color: primaryAccent.withValues(alpha: 0.15), child: Icon(Icons.restaurant, color: primaryAccent)))
+                          : Container(width: 52, height: 52, color: primaryAccent.withValues(alpha: 0.15), child: Icon(Icons.restaurant, color: primaryAccent)),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 13.5, color: textCol),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '🔥 $kcal kcal  •  🍗 ${protein}g Protein',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: subCol),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),
 
-              // Tùy chọn 1: Sao chép link
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: (isDark ? primaryAccent : const Color(0xFF2563EB)).withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
+              // Lưới 3 nút chia sẻ nhanh
+              Row(
+                children: [
+                  buildQuickBtn(
+                    icon: Icons.link_rounded,
+                    color: const Color(0xFF2563EB),
+                    label: 'Sao chép\nliên kết',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await Clipboard.setData(ClipboardData(text: recipeUrl));
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Đã sao chép liên kết "$title"!'),
+                            backgroundColor: const Color(0xFF16A34A),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
                   ),
-                  child: Icon(Icons.link_rounded, color: isDark ? primaryAccent : const Color(0xFF2563EB), size: 20),
-                ),
-                title: Text('Sao chép liên kết', style: TextStyle(fontWeight: FontWeight.w600, color: isDark ? Colors.white : Colors.black87)),
-                subtitle: Text(recipeUrl, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.grey)),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  await Clipboard.setData(ClipboardData(text: recipeUrl));
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Row(
-                          children: [
-                            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text('Đã sao chép liên kết "$title" vào bộ nhớ tạm!')),
-                          ],
+                  buildQuickBtn(
+                    icon: Icons.people_alt_rounded,
+                    color: const Color(0xFF9333EA),
+                    label: 'Bạn bè\nGymer',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Đã mở danh sách đồng đội Gym để gửi "$title"!'),
+                          behavior: SnackBarBehavior.floating,
                         ),
-                        backgroundColor: const Color(0xFF16A34A),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  }
-                },
-              ),
-              const Divider(height: 12),
-
-              // Tùy chọn 2: Gửi bạn bè Gymer
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.purple.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
+                      );
+                    },
                   ),
-                  child: const Icon(Icons.people_alt_outlined, color: Colors.purple, size: 20),
+                  buildQuickBtn(
+                    icon: Icons.share_rounded,
+                    color: const Color(0xFFEA580C),
+                    label: 'Zalo, FB\n& Khác',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await Clipboard.setData(ClipboardData(text: '$title - Công thức Gymer Eat Clean: $recipeUrl'));
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Đã sao chép nội dung để dán vào Zalo, Facebook, Messenger!'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Khung Copy Link 1 chạm
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: boxBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
                 ),
-                title: Text('Gửi cho bạn bè Gymer', style: TextStyle(fontWeight: FontWeight.w600, color: isDark ? Colors.white : Colors.black87)),
-                subtitle: const Text('Gửi công thức món ăn qua tin nhắn đến đồng đội Gym', style: TextStyle(fontSize: 11)),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Đã mở danh sách đồng đội Gym để gửi công thức "$title"!'),
-                      behavior: SnackBarBehavior.floating,
+                child: Row(
+                  children: [
+                    Icon(Icons.link, size: 16, color: subCol),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        recipeUrl,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: subCol),
+                      ),
                     ),
-                  );
-                },
-              ),
-              const Divider(height: 12),
-
-              // Tùy chọn 3: Ứng dụng khác
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.share_rounded, color: Colors.orange, size: 20),
-                ),
-                title: Text('Chia sẻ qua ứng dụng khác', style: TextStyle(fontWeight: FontWeight.w600, color: isDark ? Colors.white : Colors.black87)),
-                subtitle: const Text('Facebook, Zalo, Messenger, Instagram Stories...', style: TextStyle(fontSize: 11)),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  await Clipboard.setData(ClipboardData(text: '$title - Công thức Gymer Eat Clean: $recipeUrl'));
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Đã sao chép nội dung chia sẻ công thức để dán vào ứng dụng khác (Zalo, FB, Messenger)!'),
-                        behavior: SnackBarBehavior.floating,
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await Clipboard.setData(ClipboardData(text: recipeUrl));
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Đã sao chép liên kết!'),
+                              backgroundColor: Color(0xFF16A34A),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: primaryAccent,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text('Copy', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold)),
                       ),
-                    );
-                  }
-                },
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildShareAction({required IconData icon, required String label, required VoidCallback onTap}) {
-    return InkWell(
-      onTap: onTap,
-      child: Column(
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: AppColors.surfaceContainerLow,
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.outlineVariant),
-            ),
-            child: Icon(icon, color: AppColors.onSurface, size: 24),
-          ),
-          const SizedBox(height: 6),
-          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-        ],
       ),
     );
   }
@@ -1397,40 +1538,54 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
         body: _isLoading
             ? Center(child: CircularProgressIndicator(color: primaryAccent))
             : RefreshIndicator(
-                onRefresh: _loadFeed,
+                onRefresh: () async {
+                  _visibleFeedCount = 30;
+                  await _loadFeed();
+                },
                 color: primaryAccent,
-                child: CustomScrollView(
-                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                  physics: const BouncingScrollPhysics(),
-                slivers: [
-                  // 1. THANH CHỦ ĐỀ CÔNG THỨC (Đã bỏ story tròn)
-                  SliverToBoxAdapter(
-                    child: _buildCategoryFilterChips(isDark, primaryAccent),
-                  ),
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (scrollInfo) {
+                    if (scrollInfo.metrics.pixels >= scrollInfo.metrics.maxScrollExtent - 500 &&
+                        _visibleFeedCount < filteredPosts.length) {
+                      setState(() {
+                        _visibleFeedCount = (_visibleFeedCount + 30).clamp(0, filteredPosts.length);
+                      });
+                    }
+                    return false;
+                  },
+                  child: CustomScrollView(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const BouncingScrollPhysics(),
+                  slivers: [
+                    // 1. THANH CHỦ ĐỀ CÔNG THỨC (Đã bỏ story tròn)
+                    SliverToBoxAdapter(
+                      child: _buildCategoryFilterChips(isDark, primaryAccent),
+                    ),
 
-                  // 2. DANH SÁCH BÀI ĐĂNG CÔNG THỨC KIỂU INSTAGRAM FEED
-                  if (filteredPosts.isEmpty)
-                    SliverFillRemaining(
-                      child: Center(
-                        child: Text(
-                          'Chưa có công thức cho mục "$_selectedFilter"',
-                          style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600]),
+                    // 2. DANH SÁCH BÀI ĐĂNG CÔNG THỨC KIỂU INSTAGRAM FEED
+                    if (filteredPosts.isEmpty)
+                      SliverFillRemaining(
+                        child: Center(
+                          child: Text(
+                            'Chưa có công thức cho mục "$_selectedFilter"',
+                            style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600]),
+                          ),
+                        ),
+                      )
+                    else
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, idx) {
+                            final post = filteredPosts[idx];
+                            return _buildInstagramPostCard(post, isDark, primaryAccent);
+                          },
+                          childCount: filteredPosts.length < _visibleFeedCount ? filteredPosts.length : _visibleFeedCount,
                         ),
                       ),
-                    )
-                  else
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, idx) {
-                          final post = filteredPosts[idx];
-                          return _buildInstagramPostCard(post, isDark, primaryAccent);
-                        },
-                        childCount: filteredPosts.length,
-                      ),
-                    ),
-                ],
+                  ],
+                ),
+                ),
               ),
-            ),
       ),
     );
   }
@@ -3065,7 +3220,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 foregroundColor: isDark ? Colors.black : Colors.white,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                               ),
-                              onPressed: () {
+                              onPressed: () async {
                                 if (titleCtrl.text.trim().isEmpty) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(content: Text('Vui lòng nhập tên công thức!'), behavior: SnackBarBehavior.floating),
@@ -3084,6 +3239,13 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 }).toList();
 
                                 final newPostId = isEditing ? (initialData!['id']) : 'user_recipe_${DateTime.now().millisecondsSinceEpoch}';
+                                final accountSuffix = await ApiService.getAccountStorageSuffix();
+                                final accountEmail = (await ApiService.getUserEmail() ?? '').toLowerCase();
+                                final prefs = await SharedPreferences.getInstance();
+                                final authorDisplay = prefs.getString('user_custom_username') ??
+                                    prefs.getString('user_full_name') ??
+                                    'Bạn (Gymer)';
+
                                 final newPostMap = {
                                   'id': newPostId,
                                   'title': titleCtrl.text.trim(),
@@ -3095,7 +3257,9 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                   'fat': int.tryParse(fatCtrl.text.trim()) ?? 8,
                                   'image': selectedImage,
                                   'description': tipsCtrl.text.trim().isNotEmpty ? tipsCtrl.text.trim() : 'Công thức giàu đạm chuẩn gymer.',
-                                  'authorName': 'Bạn (Gymer)',
+                                  'authorName': authorDisplay,
+                                  'authorUserId': accountSuffix,
+                                  'authorEmail': accountEmail,
                                   'authorAvatar': 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
                                   'authorBadge': 'Gymer Tác Giả',
                                   'location': 'EatGym Kitchen • Bếp Của Tôi',
@@ -3122,6 +3286,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 });
                                 _saveUserPosts();
                                 _saveState();
+                                ApiService.saveCommunityPost(newPostMap);
 
                                 Navigator.pop(ctx);
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -3246,6 +3411,13 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     final isLiked = _likedRecipeIds.contains(id);
     final isSaved = _savedRecipeIds.contains(id);
     final totalLikes = (post['baseLikes'] as int) + (isLiked ? 1 : 0);
+    final safetyRes = DietarySafetyService.checkTextSafety(
+      title: (post['title'] ?? '').toString(),
+      ingredients: post['ingredients'] is List ? (post['ingredients'] as List) : null,
+      description: post['description']?.toString(),
+      activeAllergies: _activeAllergies,
+      activeMedical: _activeMedical,
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -3421,6 +3593,25 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     ),
                   ),
                 ),
+                if (!safetyRes.isSafe)
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 210),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDC2626).withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        '⚠️ ${safetyRes.allWarnings.first}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

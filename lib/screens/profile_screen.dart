@@ -40,10 +40,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   Set<String> _likedRecipeIds = {};
   Set<String> _savedRecipeIds = {};
 
-  static const String _userPostsKey = 'eatgym_user_created_recipes_v2';
-  static const String _savedRecipesKey = 'eatgym_saved_recipes_ids_v1';
-  static const String _likedRecipesKey = 'eatgym_liked_recipes_ids_v1';
-
   // Thông tin các đầu bếp nổi tiếng trên hệ thống EatGym
   static final Map<String, Map<String, String>> _knownChefs = {
     'chef_vietanh_eatclean': {
@@ -133,7 +129,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       _customLink = prefs.getString('user_profile_link') ?? '';
       _customName = prefs.getString('user_full_name') ?? '';
       _customUsername = prefs.getString('user_custom_username') ?? '';
-      _customGoal = prefs.getString('user_custom_goal') ?? prefs.getString('fitness_goal') ?? '';
+      _customGoal = prefs.getString('user_custom_goal') ?? '';
 
       // 1. Lấy thông tin user profile
       final profile = await ApiService.getLocalProfile();
@@ -142,8 +138,13 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       // 2. Lấy dữ liệu công thức từ RecipeSearchScreenState hoặc SharedPreferences
       final recipeState = RecipeSearchScreen.recipeScreenKey.currentState;
 
-      final savedList = prefs.getStringList(_savedRecipesKey) ?? [];
-      final likedList = prefs.getStringList(_likedRecipesKey) ?? [];
+      final accountSuffix = await ApiService.getAccountStorageSuffix();
+      final savedKey = 'eatgym_saved_recipes_ids_$accountSuffix';
+      final likedKey = 'eatgym_liked_recipes_ids_$accountSuffix';
+      final userPostsKey = 'eatgym_user_created_recipes_$accountSuffix';
+
+      final savedList = prefs.getStringList(savedKey) ?? [];
+      final likedList = prefs.getStringList(likedKey) ?? [];
       _savedRecipeIds = Set<String>.from(recipeState?.savedRecipeIds ?? savedList);
       _likedRecipeIds = Set<String>.from(recipeState?.likedRecipeIds ?? likedList);
 
@@ -154,23 +155,20 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       }
 
       if (_isMe) {
-        // TRANG CÁ NHÂN CỦA BẢN THÂN
-        final currentUsername = prefs.getString('user_custom_username') ?? profile?['username'] ?? 'user';
-        final currentEmail = profile?['email'] ?? prefs.getString('user_email') ?? '';
-        final userSpecificKey = 'eatgym_user_created_recipes_${currentUsername.toLowerCase().trim()}';
+        // TRANG CÁ NHÂN CỦA BẢN THÂN: tách riêng theo từng tài khoản (accountSuffix)
+        final currentEmail = (profile?['email'] ?? await ApiService.getUserEmail() ?? '').toString().toLowerCase();
 
-        final userPostsJson = prefs.getString(userSpecificKey) ?? prefs.getString(_userPostsKey);
+        final userPostsJson = prefs.getString(userPostsKey);
         if (userPostsJson != null && userPostsJson.isNotEmpty) {
           final List<dynamic> decoded = jsonDecode(userPostsJson);
           _userPosts = decoded
               .map((e) => Map<String, dynamic>.from(e))
               .where((p) {
-                final aU = (p['authorUsername'] ?? p['authorName'] ?? p['author'] ?? '').toString().toLowerCase();
+                final aUid = (p['authorUserId'] ?? '').toString();
                 final aE = (p['authorEmail'] ?? '').toString().toLowerCase();
-                if (aE.isNotEmpty && currentEmail.isNotEmpty) {
-                  return aE == currentEmail.toLowerCase();
-                }
-                return aU == currentUsername.toLowerCase() || aU == 'bạn (gymer)';
+                if (aUid.isNotEmpty) return aUid == accountSuffix;
+                if (aE.isNotEmpty && currentEmail.isNotEmpty) return aE == currentEmail;
+                return true; // Chỉ hợp lệ vì đã đọc từ key riêng của chính tài khoản này
               })
               .toList();
         } else {
@@ -456,10 +454,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               });
 
               final prefs = await SharedPreferences.getInstance();
-              final curUser = prefs.getString('user_custom_username') ?? _userProfile?['username'] ?? 'user';
-final userKey = 'eatgym_user_created_recipes_${curUser.toLowerCase().trim()}';
-await prefs.setString(userKey, jsonEncode(_userPosts));
-await prefs.setString(_userPostsKey, jsonEncode(_userPosts));
+              final accountSuffix = await ApiService.getAccountStorageSuffix();
+              final userKey = 'eatgym_user_created_recipes_$accountSuffix';
+              await prefs.setString(userKey, jsonEncode(_userPosts));
 
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -489,23 +486,22 @@ await prefs.setString(_userPostsKey, jsonEncode(_userPosts));
     final currentLink = _customLink.isNotEmpty
         ? _customLink
         : (profile?['website']?.toString() ?? '');
-    final currentGoalRaw = _customGoal.isNotEmpty
+    final currentGoal = _customGoal.isNotEmpty
         ? _customGoal
-        : (profile?['fitnessGoal']?.toString() ?? 'cutting');
-    final currentGoal = _formatFitnessGoal(currentGoalRaw);
+        : (profile?['fitnessGoal']?.toString() ?? 'Tăng cơ giảm mỡ');
 
     final nameController = TextEditingController(text: currentFullName);
     final usernameController = TextEditingController(text: currentUsername);
     final bioController = TextEditingController(text: currentBio);
     final linkController = TextEditingController(text: currentLink);
+    String selectedGoal = currentGoal;
 
     final goals = [
-      'Giảm mỡ',
-      'Tăng cơ',
       'Tăng cơ giảm mỡ',
-      'Duy trì vóc dáng',
+      'Giảm cân giữ cơ',
+      'Tăng cân tăng cơ',
+      'Duy trì vóc dáng & Sức khỏe',
     ];
-    String selectedGoal = goals.contains(currentGoal) ? currentGoal : 'Giảm mỡ';
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryAccent = SettingsService.instance.currentColor;
@@ -883,8 +879,6 @@ await prefs.setString(_userPostsKey, jsonEncode(_userPosts));
     );
   }
 
-
-
   Widget _buildPostImage(String? imagePath) {
     if (imagePath == null || imagePath.isEmpty) {
       return Container(
@@ -977,26 +971,13 @@ await prefs.setString(_userPostsKey, jsonEncode(_userPosts));
   String _formatFitnessGoal(String? raw) {
     if (raw == null || raw.isEmpty) return 'Giảm mỡ';
     final lower = raw.toLowerCase().trim();
-    if (lower == 'cutting' ||
-        lower == 'fat_loss' ||
-        lower == 'lose_weight' ||
-        lower == 'weight_loss' ||
-        lower.contains('giảm mỡ') ||
-        lower.contains('giam mo') ||
-        lower.contains('giảm cân') ||
-        lower.contains('giam can')) {
+    if (lower == 'cutting' || lower == 'fat_loss' || lower.contains('giảm mỡ') || lower.contains('giam mo') || lower.contains('giảm cân')) {
       return 'Giảm mỡ';
     }
-    if (lower == 'bulking' ||
-        lower == 'muscle_gain' ||
-        lower.contains('tăng cơ') ||
-        lower.contains('tang co') ||
-        lower.contains('tăng cân')) {
+    if (lower == 'bulking' || lower == 'muscle_gain' || lower.contains('tăng cơ') || lower.contains('tang co')) {
       return 'Tăng cơ';
     }
-    if (lower == 'maintenance' ||
-        lower.contains('duy trì') ||
-        lower.contains('duy tri')) {
+    if (lower == 'maintenance' || lower.contains('duy trì') || lower.contains('duy tri')) {
       return 'Duy trì vóc dáng';
     }
     return raw;

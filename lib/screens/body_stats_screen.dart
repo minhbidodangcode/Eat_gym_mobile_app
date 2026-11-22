@@ -212,10 +212,17 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
     } catch (_) {}
   }
 
+  String get _wUnit => SettingsService.instance.unitWeightNotifier.value == 'lbs' ? 'lbs' : 'kg';
+  double _toDispW(double kg) => SettingsService.instance.unitWeightNotifier.value == 'lbs' ? kg * 2.20462 : kg;
+  String _fmtW(double kg) => _toDispW(kg).toStringAsFixed(1);
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: BadgesAndReportModel.instance,
+      animation: Listenable.merge([
+        BadgesAndReportModel.instance,
+        SettingsService.instance.unitWeightNotifier,
+      ]),
       builder: (context, _) {
         final isDark = Theme.of(context).brightness == Brightness.dark;
         final primaryAccent = SettingsService.instance.currentColor;
@@ -398,7 +405,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                _weight.toStringAsFixed(1),
+                _fmtW(_weight),
                 style: TextStyle(
                   fontSize: 42,
                   fontWeight: FontWeight.bold,
@@ -410,7 +417,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text(
-                  'kg',
+                  _wUnit,
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w600,
@@ -437,7 +444,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                       Icon(Icons.track_changes, size: 14, color: isDark ? primaryAccent : AppColors.primary),
                       const SizedBox(width: 4),
                       Text(
-                        'Mục tiêu: ${_targetWeight.toStringAsFixed(1)} kg',
+                        'Mục tiêu: ${_fmtW(_targetWeight)} $_wUnit',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -464,7 +471,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
               ),
               const SizedBox(width: 4),
               Text(
-                diff < 0.2 ? 'Đạt chuẩn mục tiêu vóc dáng' : '${diff.toStringAsFixed(1)} kg đến mục tiêu',
+                diff < 0.2 ? 'Đạt chuẩn mục tiêu vóc dáng' : '${_fmtW(diff)} $_wUnit đến mục tiêu',
                 style: TextStyle(
                   fontSize: 14,
                   color: diff < 0.2 ? const Color(0xFF00E676) : (isDark ? const Color(0xFF60A5FA) : Colors.blue[600]),
@@ -729,7 +736,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${_leanMass.toStringAsFixed(1)} kg',
+                  '${_fmtW(_leanMass)} $_wUnit',
                   style: TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.bold,
@@ -765,7 +772,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${_fatMass.toStringAsFixed(1)} kg',
+                  '${_fmtW(_fatMass)} $_wUnit',
                   style: TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.bold,
@@ -1131,7 +1138,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Hạn định $_goalTimelineDays ngày · ${_targetWeight.toStringAsFixed(1)} kg (${_targetFat.toStringAsFixed(1)}% mỡ)',
+                      'Hạn định $_goalTimelineDays ngày · ${_fmtW(_targetWeight)} $_wUnit (${_targetFat.toStringAsFixed(1)}% mỡ)',
                       style: TextStyle(
                         fontSize: 12,
                         color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
@@ -1177,7 +1184,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Bắt đầu: ${_initialWeight.toStringAsFixed(1)} kg',
+                'Bắt đầu: ${_fmtW(_initialWeight)} $_wUnit',
                 style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant),
               ),
               Text(
@@ -1189,7 +1196,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                 ),
               ),
               Text(
-                'Đích: ${_targetWeight.toStringAsFixed(1)} kg',
+                'Đích: ${_fmtW(_targetWeight)} $_wUnit',
                 style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant),
               ),
             ],

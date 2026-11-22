@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
@@ -48,32 +50,68 @@ class _NutritionDiaryScreenState extends State<NutritionDiaryScreen> {
     setState(() {
       _isLoading = true;
     });
+    final dateStr = _selectedDate.toIso8601String().split('T')[0];
+    Map<String, dynamic> diary = {
+      'summary': {'totalCalories': 0, 'totalProtein': 0, 'totalCarbs': 0, 'totalFat': 0},
+      'meals': {
+        'breakfast': {'items': <dynamic>[], 'totalCalories': 0},
+        'lunch': {'items': <dynamic>[], 'totalCalories': 0},
+        'dinner': {'items': <dynamic>[], 'totalCalories': 0},
+        'snack': {'items': <dynamic>[], 'totalCalories': 0},
+      }
+    };
+
     try {
-      final dateStr = _selectedDate.toIso8601String().split('T')[0];
       final data = await ApiService.getNutritionLogs(dateStr);
+      diary = Map<String, dynamic>.from(data);
+    } catch (_) {
+      // Giữ cấu trúc mặc định để ghép thêm dữ liệu offline bên dưới
+    }
+
+    // Hợp nhất các món đã ghi nhận offline (local_diary_YYYY-MM-DD)
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final localJson = prefs.getString('local_diary_$dateStr');
+      if (localJson != null && localJson.isNotEmpty) {
+        final List<dynamic> localLogs = jsonDecode(localJson);
+        final summary = Map<String, dynamic>.from(diary['summary'] ?? {});
+        final meals = Map<String, dynamic>.from(diary['meals'] ?? {});
+
+        for (final raw in localLogs) {
+          if (raw is! Map) continue;
+          final log = Map<String, dynamic>.from(raw);
+          final mType = (log['mealType'] ?? 'snack').toString().toLowerCase();
+          final mealKey = meals.containsKey(mType) ? mType : 'snack';
+          final mealBucket = Map<String, dynamic>.from(meals[mealKey] ?? {'items': [], 'totalCalories': 0});
+          final items = List<dynamic>.from(mealBucket['items'] ?? []);
+
+          final foodName = (log['foodName'] ?? '').toString();
+          final kcal = (log['calories'] as num?)?.toDouble() ?? 0.0;
+          final alreadyExists = items.any((it) =>
+              it is Map && it['foodName']?.toString() == foodName &&
+              ((it['calories'] as num?)?.toDouble() ?? 0.0) == kcal);
+          if (!alreadyExists) {
+            items.add(log);
+            mealBucket['items'] = items;
+            mealBucket['totalCalories'] = ((mealBucket['totalCalories'] as num?)?.toDouble() ?? 0.0) + kcal;
+            meals[mealKey] = mealBucket;
+
+            summary['totalCalories'] = ((summary['totalCalories'] as num?)?.toDouble() ?? 0.0) + kcal;
+            summary['totalProtein'] = ((summary['totalProtein'] as num?)?.toDouble() ?? 0.0) + ((log['protein'] as num?)?.toDouble() ?? 0.0);
+            summary['totalCarbs'] = ((summary['totalCarbs'] as num?)?.toDouble() ?? 0.0) + ((log['carbs'] as num?)?.toDouble() ?? 0.0);
+            summary['totalFat'] = ((summary['totalFat'] as num?)?.toDouble() ?? 0.0) + ((log['fat'] as num?)?.toDouble() ?? 0.0);
+          }
+        }
+        diary['summary'] = summary;
+        diary['meals'] = meals;
+      }
+    } catch (_) {}
+
+    if (mounted) {
       setState(() {
-        _diaryData = data;
+        _diaryData = diary;
+        _isLoading = false;
       });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _diaryData = {
-            'summary': {'totalCalories': 0, 'totalProtein': 0, 'totalCarbs': 0, 'totalFat': 0},
-            'meals': {
-              'breakfast': {'items': [], 'totalCalories': 0},
-              'lunch': {'items': [], 'totalCalories': 0},
-              'dinner': {'items': [], 'totalCalories': 0},
-              'snack': {'items': [], 'totalCalories': 0},
-            }
-          };
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
     }
   }
 

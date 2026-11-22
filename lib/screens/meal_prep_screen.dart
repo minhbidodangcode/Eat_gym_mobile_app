@@ -13,7 +13,7 @@ class MealPrepScreen extends StatefulWidget {
   State<MealPrepScreen> createState() => _MealPrepScreenState();
 }
 
-class _MealPrepScreenState extends State<MealPrepScreen> {
+class _MealPrepScreenState extends State<MealPrepScreen> with WidgetsBindingObserver {
   List<MealPlan> _plans = [];
   bool _loading = true;
   double? _tdee;
@@ -21,7 +21,21 @@ class _MealPrepScreenState extends State<MealPrepScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -119,11 +133,16 @@ class _MealPrepScreenState extends State<MealPrepScreen> {
   }
 
   Map<String, List<MealPlan>> _groupPlansByDay() {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
     final Map<String, List<MealPlan>> groups = {};
     for (final plan in _plans) {
+      final planDay = DateTime(plan.prepDate.year, plan.prepDate.month, plan.prepDate.day);
+      if (planDay.isBefore(todayStart)) continue;
       final weekdayStr = _getWeekdayName(plan.prepDate.weekday);
       final dateFormatted = '${plan.prepDate.day.toString().padLeft(2, '0')}/${plan.prepDate.month.toString().padLeft(2, '0')}';
-      final key = '$weekdayStr ($dateFormatted)';
+      final isToday = planDay == todayStart;
+      final key = isToday ? '$weekdayStr ($dateFormatted) • Hôm nay' : '$weekdayStr ($dateFormatted)';
       groups.putIfAbsent(key, () => []).add(plan);
     }
 
