@@ -4,6 +4,7 @@ import '../main.dart';
 import '../models/user_onboarding_model.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
 import '../widgets/custom_header_step.dart';
 import '../widgets/primary_button.dart';
 import '../widgets/segmented_toggle.dart';
@@ -316,11 +317,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget _buildIntroGuides() {
     final last = _guidePage == _guides.length - 1;
     return Scaffold(
-      backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          child: Column(
+        child: AppEntrance(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Column(
             children: [
               Align(
                 alignment: Alignment.centerRight,
@@ -373,6 +374,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ],
           ),
         ),
+        ),
       ),
     );
   }
@@ -382,7 +384,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   // -------------------------------------------------------------
   Widget _buildOnboardingWizard() {
     return Scaffold(
-      backgroundColor: AppColors.background,
       body: SafeArea(
         child: AnimatedBuilder(
           animation: _model,
@@ -497,7 +498,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       bmiColor = Colors.orange;
     } else if (bmi < 24.9) {
       bmiCategory = 'Cân đối (Lý tưởng)';
-      bmiColor = const Color(0xFF10B981);
+      bmiColor = AppColors.success;
     } else if (bmi < 29.9) {
       bmiCategory = 'Thừa cân nhẹ';
       bmiColor = Colors.orange;
@@ -753,11 +754,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  _macroItem('Đạm (Protein)', '${_model.macros.proteinGrams}g', '${_model.macros.proteinPercent}%', const Color(0xFFEF4444)),
+                  _macroItem('Đạm (Protein)', '${_model.macros.proteinGrams}g', '${_model.macros.proteinPercent}%', AppColors.macroProtein),
                   const SizedBox(width: 8),
-                  _macroItem('Tinh bột (Carbs)', '${_model.macros.carbsGrams}g', '${_model.macros.carbsPercent}%', const Color(0xFF3B82F6)),
+                  _macroItem('Tinh bột (Carbs)', '${_model.macros.carbsGrams}g', '${_model.macros.carbsPercent}%', AppColors.macroCarbs),
                   const SizedBox(width: 8),
-                  _macroItem('Chất béo (Fat)', '${_model.macros.fatGrams}g', '${_model.macros.fatPercent}%', const Color(0xFFF59E0B)),
+                  _macroItem('Chất béo (Fat)', '${_model.macros.fatGrams}g', '${_model.macros.fatPercent}%', AppColors.macroFat),
                 ],
               ),
               const SizedBox(height: 14),
@@ -962,9 +963,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
+                    color: AppColors.surfaceMuted,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    border: Border.all(color: AppColors.outline),
                   ),
                   child: Row(
                     children: [
@@ -1061,9 +1062,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
+                    color: AppColors.surfaceMuted,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    border: Border.all(color: AppColors.outline),
                   ),
                   child: Row(
                     children: [
@@ -1630,7 +1631,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 title: 'Tài khoản công khai (Khuyên dùng)',
                 subtitle: 'Mọi gymer trong cộng đồng có thể theo dõi bếp, xem mâm cơm và học hỏi công thức meal prep của bạn.',
                 icon: Icons.public_rounded,
-                iconColor: const Color(0xFF2563EB),
+                iconColor: AppColors.info,
                 isSelected: !_model.isFoodBlogPrivate,
                 onTap: () => _model.setFoodBlogPrivate(false),
               ),
@@ -1858,8 +1859,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 backgroundColor: Colors.white,
                 side: const BorderSide(color: Color(0xFF16A34A)),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () {
@@ -1886,8 +1885,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 elevation: 0,
               ),
@@ -1970,9 +1967,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
+                    color: AppColors.surfaceTinted,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    border: Border.all(color: AppColors.outline),
                   ),
                   child: Column(
                     children: [

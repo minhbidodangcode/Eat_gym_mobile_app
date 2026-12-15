@@ -125,4 +125,49 @@ class LocalDockerFoodRecognitionService implements FoodRecognitionService {
       'suggestion': 'Bữa ăn giàu đạm nạc, hỗ trợ xây dựng cơ bắp và phục hồi sau tập.',
     };
   }
+
+  /// Quét hóa đơn / danh sách đi chợ qua FastAPI Backend (EasyOCR) — không cần Gemini API.
+  Future<List<Map<String, dynamic>>> recognizeReceiptOrShoppingList(File image) async {
+    Exception? lastError;
+
+    for (final detectEndpoint in endpoints) {
+      final ocrEndpoint = detectEndpoint.replaceFirst('/detect', '/ocr/receipt');
+      try {
+        final uri = Uri.parse(ocrEndpoint);
+        final request = http.MultipartRequest('POST', uri);
+        request.headers['ngrok-skip-browser-warning'] = 'true';
+        request.files.add(
+          await http.MultipartFile.fromPath('file', image.path),
+        );
+
+        final timeoutDur = ocrEndpoint.contains('ngrok')
+            ? const Duration(seconds: 45)
+            : const Duration(seconds: 30);
+        final streamedResponse = await request.send().timeout(timeoutDur);
+        final response = await http.Response.fromStream(streamedResponse);
+
+        if (response.statusCode == 200) {
+          final Map<String, dynamic> data = json.decode(utf8.decode(response.bodyBytes));
+          final rawItems = data['items'];
+          if (rawItems is! List) return [];
+          return rawItems
+              .whereType<Map>()
+              .map((item) => {
+                    'name': (item['name'] ?? '').toString().trim(),
+                    'quantity': (item['quantity'] as num?)?.toInt() ?? 1,
+                    'gramsPerPortion': (item['gramsPerPortion'] as num?)?.toInt() ?? 150,
+                    'unit': (item['unit'] ?? 'g').toString(),
+                  })
+              .where((m) => (m['name'] as String).isNotEmpty)
+              .toList();
+        } else {
+          lastError = Exception('OCR Server lỗi (${response.statusCode}): ${response.body}');
+        }
+      } catch (e) {
+        lastError = Exception('Không kết nối được tới $ocrEndpoint: $e');
+      }
+    }
+
+    throw lastError ?? Exception('Không thể kết nối đến AI Backend để đọc hóa đơn.');
+  }
 }

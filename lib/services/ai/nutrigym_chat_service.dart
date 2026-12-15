@@ -4,6 +4,8 @@ import '../../models/chat_message.dart';
 import '../../models/voice_ingredient_result.dart';
 import '../api_service.dart';
 import '../carb_cycling_service.dart';
+import '../meal_plan_service.dart';
+import 'calorie_rebalance_service.dart';
 import 'dietary_safety_service.dart';
 import 'ingredient_normalizer.dart';
 import 'voice_ingredient_parser.dart';
@@ -45,6 +47,12 @@ class NutriGymChatService {
     // 2. INTENT: Kiểm tra danh sách nguyên liệu đã chọn
     if (_isIngredientsListIntent(lower)) {
       return _handleIngredientsListCheck(availableIngredients);
+    }
+
+    // 2.5 INTENT: Bù trừ Calo tự động (FR-2.4) qua hội thoại tự nhiên
+    // VD: "buổi trưa nay tôi ăn bún bò", "chiều tôi ăn thêm 1 cái bánh quy 213kcal"
+    if (CalorieRebalanceService.isRebalanceIntent(text)) {
+      return await CalorieRebalanceService.handleRebalanceMessage(text);
     }
 
     // 3. INTENT: Tư vấn dinh dưỡng thể hình (Gym Nutrition Q&A)
@@ -273,6 +281,12 @@ class NutriGymChatService {
       });
     }
 
+    // 9.5. Tổng hợp lịch nấu mẻ Meal Prep cấp đông ngay trong Ngày 1 (nếu có ngày Meal Prep)
+    final batchPrepTask = _buildBatchPrepTask(days);
+    if (batchPrepTask != null && days.isNotEmpty) {
+      days[0]['batchPrepTask'] = batchPrepTask;
+    }
+
     final avgDailyKcal = (totalKcalSum / days.length).round();
     final avgDailyPro = (totalProSum / days.length).round();
     final avgDailyCarbs = (totalCarbsSum / days.length).round();
@@ -305,6 +319,111 @@ class NutriGymChatService {
       text: introText,
       mealPlanData: mealPlanData,
     );
+  }
+
+  static bool _isSeasoningOrCondiment(String name, String unit, double amount) {
+    final norm = IngredientNormalizer.removeDiacritics(name.toLowerCase().trim());
+    if (unit.toLowerCase() == 'ml' && amount <= 60) return true;
+    const keywords = [
+      'dau o liu',
+      'dau olive',
+      'dau an',
+      'dau me',
+      'nuoc mam',
+      'nuoc tuong',
+      'xi dau',
+      'hat nem',
+      'tieu',
+      'muoi',
+      'duong',
+      'mat ong',
+      'giam',
+      'chanh',
+      'toi',
+      'gung',
+      'hanh la',
+      'hanh tim',
+      'ot ',
+      'bo lat',
+      'sot ',
+    ];
+    return keywords.any((k) => norm.contains(k)) || norm == 'ot';
+  }
+
+  /// Gom nguyên liệu sống cho mẻ Meal Prep cấp đông (gộp trùng & đếm số phần từng món, tách gia vị).
+  static Map<String, dynamic>? _buildBatchPrepTask(List<Map<String, dynamic>> days) {
+    final List<String> prepDayLabels = [];
+    int frozenMealsCount = 0;
+    final Map<String, Map<String, dynamic>> batchIngMap = {};
+    final Set<String> seasoningNames = {};
+
+    for (int i = 0; i < days.length; i++) {
+      final d = days[i];
+      if (d['isMealPrep'] != true) continue;
+      final dMeals = (d['meals'] as List? ?? []);
+      bool hasFreezableInDay = false;
+      for (final m in dMeals) {
+        if (m is! Map) continue;
+        if (m['alreadyEaten'] == true || m['isFreezable'] == false || m['fromExistingBox'] == true) continue;
+        hasFreezableInDay = true;
+        frozenMealsCount++;
+        final Set<String> seenInMeal = {};
+        for (final ing in (m['ingredients'] as List? ?? [])) {
+          if (ing is! Map) continue;
+          final rawName = (ing['name'] ?? '').toString().trim();
+          final rawIng = IngredientNormalizer.toRawGroceryIngredient(rawName);
+          final cName = IngredientNormalizer.canonicalizeName(rawIng);
+          if (cName.isEmpty || IngredientNormalizer.isFinishedDishName(cName)) continue;
+          final amt = (ing['amount'] as num?)?.toDouble() ?? 0.0;
+          if (amt <= 0) continue;
+          final unit = (ing['unit'] ?? 'g').toString().trim();
+
+          if (_isSeasoningOrCondiment(cName, unit, amt)) {
+            seasoningNames.add(cName);
+            continue;
+          }
+
+          final key = '${IngredientNormalizer.removeDiacritics(cName.toLowerCase())}__${unit.toLowerCase()}';
+          final isNewInMeal = seenInMeal.add(key);
+          if (batchIngMap.containsKey(key)) {
+            batchIngMap[key]!['amount'] = (batchIngMap[key]!['amount'] as double) + amt;
+            if (isNewInMeal) {
+              batchIngMap[key]!['portions'] = (batchIngMap[key]!['portions'] as int) + 1;
+            }
+          } else {
+            batchIngMap[key] = {
+              'name': cName,
+              'amount': amt,
+              'unit': unit,
+              'portions': 1,
+            };
+          }
+        }
+      }
+      if (hasFreezableInDay) {
+        prepDayLabels.add('Ngày ${i + 1}');
+      }
+    }
+
+    if (prepDayLabels.isEmpty || batchIngMap.isEmpty || days.isEmpty) return null;
+
+    final batchIngList = batchIngMap.values
+        .map((e) => {
+              'name': e['name'],
+              'amount': (e['amount'] as double).round(),
+              'unit': e['unit'],
+              'portions': e['portions'],
+            })
+        .toList();
+
+    return {
+      'title': 'Nấu mẻ Meal Prep cấp đông (${prepDayLabels.join(", ")})',
+      'servings': prepDayLabels.length,
+      'targetDays': prepDayLabels,
+      'frozenMealsCount': frozenMealsCount,
+      'ingredients': batchIngList,
+      if (seasoningNames.isNotEmpty) 'seasonings': seasoningNames.toList(),
+    };
   }
 
   static Future<ChatMessage> generateMealPlan({
@@ -353,6 +472,15 @@ class NutriGymChatService {
             : (lower.contains('nấu tươi')
                 ? 'fresh'
                 : (lower.contains('carb cycling') ? 'carb_cycling' : 'hybrid')));
+
+    // 3.5. Số món mỗi bữa chính (1, 2, hoặc 3 món — mặc định 2 món thực tế)
+    final int dishesPerMeal = ((customOptions?['dishesPerMeal'] as num?)?.toInt() ??
+            (lower.contains('1 món') || lower.contains('một món') || lower.contains('gọn nhẹ')
+                ? 1
+                : (lower.contains('3 món') || lower.contains('ba món') || lower.contains('mâm cơm') || lower.contains('đầy đủ')
+                    ? 3
+                    : 2)))
+        .clamp(1, 3);
 
     // 4. Dị ứng & Bệnh lý
     final List<String> rawAllergies = customOptions?['allergies'] != null
@@ -585,7 +713,63 @@ class NutriGymChatService {
     final chickenDinner = dinnerPool.where((r) => getProteinSource(r) == 'chicken').toList();
     final otherDinner = dinnerPool.where((r) => getProteinSource(r) != 'beef' && getProteinSource(r) != 'seafood' && getProteinSource(r) != 'chicken').toList();
 
+    // Kho món rau/canh và món ăn kèm an toàn để ghép bữa 2-3 món
+    final veggieSidePool = _getSafeVeggieSideRecipes(
+      activeAllergies: activeAllergies,
+      activeMedical: activeMedical,
+    );
+    final accompanimentPool = _getSafeAccompanimentRecipes(
+      activeAllergies: activeAllergies,
+      activeMedical: activeMedical,
+    );
+
     // 8. Tạo danh sách các ngày theo daysCount và prepMode
+    // Kiểm tra các bữa đã ăn hôm nay (isCompleted == true) để cộng gộp vào tổng Calo Ngày 0 (tránh bị tính dư)
+    final nowToday = DateTime.now();
+    final todayOnly = DateTime(nowToday.year, nowToday.month, nowToday.day);
+    List<MealPlan> todayCompletedPlans = [];
+    try {
+      final existingPlans = await MealPlanService.loadPlans();
+      todayCompletedPlans = existingPlans.where((p) {
+        final d = DateTime(p.prepDate.year, p.prepDate.month, p.prepDate.day);
+        return d == todayOnly && p.isCompleted;
+      }).toList();
+    } catch (_) {
+      todayCompletedPlans = [];
+    }
+
+    String normalizeMealSlot(String raw) {
+      final lower = IngredientNormalizer.removeDiacritics(raw).toLowerCase();
+      if (lower.contains('breakfast') || lower.contains('sang')) return 'breakfast';
+      if (lower.contains('lunch') || lower.contains('trua')) return 'lunch';
+      if (lower.contains('dinner') || lower.contains('toi')) return 'dinner';
+      if (lower.contains('snack') || lower.contains('phu')) return 'snack';
+      return 'snack';
+    }
+
+    String slotLabelForType(String slotKey) {
+      switch (slotKey) {
+        case 'breakfast':
+          return 'Bữa Sáng';
+        case 'lunch':
+          return 'Bữa Trưa';
+        case 'dinner':
+          return 'Bữa Tối';
+        default:
+          return 'Bữa Phụ';
+      }
+    }
+
+    final int alreadyEatenKcalTotal = todayCompletedPlans.fold<int>(
+      0,
+      (sum, p) => sum + (p.kcal ?? 0),
+    );
+    if (todayCompletedPlans.isNotEmpty) {
+      safeguards.add(
+        '🍽️ Đã ghi nhận $alreadyEatenKcalTotal kcal từ ${todayCompletedPlans.length} món đã ăn hôm nay và tự động cân đối lại các bữa còn lại để khớp mục tiêu ngày.',
+      );
+    }
+
     final dayNames = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ Nhật'];
     final List<Map<String, dynamic>> days = [];
 
@@ -621,12 +805,12 @@ class NutriGymChatService {
       } else {
         // Hybrid mode (kết hợp)
         if (dayIdx == 0) {
-          cookType = 'Nấu tươi theo bữa';
-          notes = 'Đầu tuần nấu tươi nhanh 20 phút nạp năng lượng tràn đầy.';
+          cookType = 'Nấu tươi + Nấu mẻ Meal Prep cấp đông';
+          notes = '🍳 Hôm nay nấu tươi theo bữa & có lịch nấu mẻ Meal Prep cấp đông cho các ngày tiếp theo.';
         } else if (dayIdx == 1) {
           isMealPrepDay = true;
-          cookType = 'Nấu Meal Prep trước cho hôm sau';
-          notes = '💡 Nấu sẵn 2 hộp trưa và tối cho ngày bận. Tự động hẹn rã đông lúc 20:00.';
+          cookType = 'Hâm nóng Meal Prep đã nấu';
+          notes = '💡 Hâm nóng hộp Meal Prep đã nấu từ Ngày 1 (3 phút). Tự động hẹn rã đông lúc 20:00.';
           defrostAlert = '💡 Tối nay rã đông hộp Meal Prep lúc 20:00';
         } else if (dayIdx == 2) {
           isMealPrepDay = true;
@@ -637,8 +821,8 @@ class NutriGymChatService {
           notes = 'Nấu tươi bữa tối đổi vị thanh mát.';
         } else if (dayIdx == 4) {
           isMealPrepDay = true;
-          cookType = 'Nấu Meal Prep trước cho Thứ 6';
-          notes = 'Chuẩn bị trước 2 hộp cho ngày làm việc cuối tuần.';
+          cookType = 'Hâm nóng Meal Prep đã nấu';
+          notes = 'Hâm nóng hộp đã nấu sẵn cho ngày làm việc cuối tuần.';
           defrostAlert = '💡 Tối nay rã đông hộp Meal Prep lúc 20:00';
         } else if (dayIdx == 5) {
           isMealPrepDay = true;
@@ -650,35 +834,58 @@ class NutriGymChatService {
         }
       }
 
+      List<Map<String, dynamic>> preferFreezable(List<Map<String, dynamic>> pool) {
+        if (!isMealPrepDay) return pool;
+        final freezable = pool
+            .where((r) => isFreezableDishName(
+                  (r['title'] ?? r['name'] ?? '').toString(),
+                  ingredients: r['ingredients'] as List?,
+                ))
+            .toList();
+        return freezable.isNotEmpty ? freezable : pool;
+      }
+
+      final dayBeefLunch = preferFreezable(beefLunch);
+      final daySeafoodLunch = preferFreezable(seafoodLunch);
+      final dayChickenLunch = preferFreezable(chickenLunch);
+      final dayLunchPool = preferFreezable(lunchPool);
+
+      final dayBeefDinner = preferFreezable(beefDinner);
+      final daySeafoodDinner = preferFreezable(seafoodDinner);
+      final dayChickenDinner = preferFreezable(chickenDinner);
+      final dayDinnerPool = preferFreezable(dinnerPool);
+
+      final dayVeggieSidePool = preferFreezable(veggieSidePool);
+
       // Luân phiên nguồn đạm và đa dạng hóa món ăn từng ngày
       final bRecipe = breakfastPool[dayIdx % breakfastPool.length];
 
       // Bữa trưa luân phiên: Bò -> Hải sản -> Gà -> Món giàu đạm khác
       Map<String, dynamic> lRecipe;
       final lunchCycle = dayIdx % 3;
-      if (lunchCycle == 0 && beefLunch.isNotEmpty) {
-        lRecipe = beefLunch[(dayIdx ~/ 3) % beefLunch.length];
-      } else if (lunchCycle == 1 && seafoodLunch.isNotEmpty) {
-        lRecipe = seafoodLunch[(dayIdx ~/ 3) % seafoodLunch.length];
-      } else if (chickenLunch.isNotEmpty) {
-        lRecipe = chickenLunch[(dayIdx ~/ 3) % chickenLunch.length];
+      if (lunchCycle == 0 && dayBeefLunch.isNotEmpty) {
+        lRecipe = dayBeefLunch[(dayIdx ~/ 3) % dayBeefLunch.length];
+      } else if (lunchCycle == 1 && daySeafoodLunch.isNotEmpty) {
+        lRecipe = daySeafoodLunch[(dayIdx ~/ 3) % daySeafoodLunch.length];
+      } else if (dayChickenLunch.isNotEmpty) {
+        lRecipe = dayChickenLunch[(dayIdx ~/ 3) % dayChickenLunch.length];
       } else {
-        lRecipe = lunchPool[dayIdx % lunchPool.length];
+        lRecipe = dayLunchPool[dayIdx % dayLunchPool.length];
       }
 
       // Bữa tối chọn nguồn đạm khác bữa trưa để bữa ăn phong phú
       Map<String, dynamic> dRecipe;
       final lunchProtein = getProteinSource(lRecipe);
-      if (lunchProtein == 'beef' && chickenDinner.isNotEmpty) {
-        dRecipe = chickenDinner[dayIdx % chickenDinner.length];
-      } else if (lunchProtein == 'seafood' && chickenDinner.isNotEmpty) {
-        dRecipe = chickenDinner[(dayIdx + 1) % chickenDinner.length];
-      } else if (lunchProtein == 'chicken' && seafoodDinner.isNotEmpty) {
-        dRecipe = seafoodDinner[dayIdx % seafoodDinner.length];
-      } else if (beefDinner.isNotEmpty) {
-        dRecipe = beefDinner[dayIdx % beefDinner.length];
+      if (lunchProtein == 'beef' && dayChickenDinner.isNotEmpty) {
+        dRecipe = dayChickenDinner[dayIdx % dayChickenDinner.length];
+      } else if (lunchProtein == 'seafood' && dayChickenDinner.isNotEmpty) {
+        dRecipe = dayChickenDinner[(dayIdx + 1) % dayChickenDinner.length];
+      } else if (lunchProtein == 'chicken' && daySeafoodDinner.isNotEmpty) {
+        dRecipe = daySeafoodDinner[dayIdx % daySeafoodDinner.length];
+      } else if (dayBeefDinner.isNotEmpty) {
+        dRecipe = dayBeefDinner[dayIdx % dayBeefDinner.length];
       } else {
-        dRecipe = dinnerPool[(dayIdx + 1) % dinnerPool.length];
+        dRecipe = dayDinnerPool[(dayIdx + 1) % dayDinnerPool.length];
       }
 
       // Bữa phụ luân phiên các món nhẹ lành mạnh (Trứng luộc, Bắp ngọt, Khoai lang, Sữa chua, Hạt...)
@@ -698,13 +905,142 @@ class NutriGymChatService {
       int? dTargetKcal;
       int? sTargetKcal;
 
+      final bool hasAlreadyEatenToday = dayIdx == 0 && todayCompletedPlans.isNotEmpty;
+      final Set<String> completedSlotsToday = hasAlreadyEatenToday
+          ? todayCompletedPlans.map((p) => normalizeMealSlot(p.mealType)).toSet()
+          : <String>{};
+      final int remainingKcalForDay = hasAlreadyEatenToday
+          ? (dayTargetKcal - alreadyEatenKcalTotal).clamp(0, dayTargetKcal)
+          : dayTargetKcal;
+      final bool needBreakfast = !completedSlotsToday.contains('breakfast');
+      final bool needLunch = !completedSlotsToday.contains('lunch');
+      final bool needDinner = !completedSlotsToday.contains('dinner');
+      final bool needSnack = !completedSlotsToday.contains('snack');
+      final bool canAddUncompletedToday = !hasAlreadyEatenToday || remainingKcalForDay > 0;
+
       if (sourceMode == 'hybrid' || sourceMode == 'market_only') {
-        // Phân bổ Calo theo tỷ lệ chuẩn Gymer:
-        // Sáng 25% | Trưa 35% | Tối 30% | Phụ 10%
-        bTargetKcal = (dayTargetKcal * 0.25).round();
-        lTargetKcal = (dayTargetKcal * 0.35).round();
-        dTargetKcal = (dayTargetKcal * 0.30).round();
-        sTargetKcal = dayTargetKcal - bTargetKcal - lTargetKcal - dTargetKcal; // Khớp đúng 100% Calo mục tiêu
+        if (!hasAlreadyEatenToday) {
+          // Phân bổ Calo theo tỷ lệ chuẩn Gymer:
+          // Sáng 25% | Trưa 35% | Tối 30% | Phụ 10%
+          bTargetKcal = (dayTargetKcal * 0.25).round();
+          lTargetKcal = (dayTargetKcal * 0.35).round();
+          dTargetKcal = (dayTargetKcal * 0.30).round();
+          sTargetKcal = dayTargetKcal - bTargetKcal - lTargetKcal - dTargetKcal; // Khớp đúng 100% Calo mục tiêu
+        } else if (remainingKcalForDay > 0) {
+          final Map<String, double> slotWeights = {
+            if (needBreakfast) 'breakfast': 0.25,
+            if (needLunch) 'lunch': 0.35,
+            if (needDinner) 'dinner': 0.30,
+            if (needSnack) 'snack': 0.10,
+          };
+          final double totalWeight = slotWeights.values.fold(0.0, (a, b) => a + b);
+          if (totalWeight > 0) {
+            final entries = slotWeights.entries.toList();
+            int allocated = 0;
+            for (int i = 0; i < entries.length; i++) {
+              final slot = entries[i].key;
+              final int val = (i == entries.length - 1)
+                  ? (remainingKcalForDay - allocated)
+                  : (remainingKcalForDay * (entries[i].value / totalWeight)).round();
+              allocated += val;
+              if (slot == 'breakfast') bTargetKcal = val;
+              if (slot == 'lunch') lTargetKcal = val;
+              if (slot == 'dinner') dTargetKcal = val;
+              if (slot == 'snack') sTargetKcal = val;
+            }
+          }
+        }
+      }
+
+      final String lunchType = isMealPrepDay ? 'Bữa Trưa (Meal Prep)' : 'Bữa Trưa';
+      final String dinnerType = isMealPrepDay ? 'Bữa Tối (Meal Prep)' : 'Bữa Tối';
+
+      final List<Map<String, dynamic>> dayMealsList = [];
+
+      void addCompletedForSlot(String slotKey) {
+        if (!hasAlreadyEatenToday) return;
+        for (final p in todayCompletedPlans) {
+          if (normalizeMealSlot(p.mealType) == slotKey) {
+            dayMealsList.add({
+              'type': slotLabelForType(slotKey),
+              'name': p.name,
+              'kcal': p.kcal ?? 0,
+              'protein': p.protein ?? 0,
+              'carbs': p.carbs ?? 0,
+              'fat': p.fat ?? 0,
+              'ingredients': <Map<String, dynamic>>[],
+              'dishRole': '✅ Đã ăn',
+              'alreadyEaten': true,
+              'isCompleted': true,
+            });
+          }
+        }
+      }
+
+      // --- BỮA SÁNG ---
+      addCompletedForSlot('breakfast');
+      if (canAddUncompletedToday && needBreakfast) {
+        if (dishesPerMeal == 3 && accompanimentPool.isNotEmpty) {
+          final bMainKcal = bTargetKcal != null ? (bTargetKcal * 0.72).round() : null;
+          final bSideKcal = bTargetKcal != null ? (bTargetKcal - bMainKcal!) : null;
+          final bSide = _pickNonOverlappingSide(accompanimentPool, bRecipe, dayIdx);
+          dayMealsList.add(_formatRecipeForMeal(bRecipe, 'Bữa Sáng', targetKcal: bMainKcal, dishRole: 'Món chính'));
+          dayMealsList.add(_formatRecipeForMeal(bSide, 'Bữa Sáng', targetKcal: bSideKcal, dishRole: 'Món ăn kèm'));
+        } else {
+          dayMealsList.add(_formatRecipeForMeal(bRecipe, 'Bữa Sáng', targetKcal: bTargetKcal, dishRole: dishesPerMeal > 1 ? 'Món chính' : null));
+        }
+      }
+
+      // --- BỮA TRƯA (1, 2 hoặc 3 món) ---
+      addCompletedForSlot('lunch');
+      if (canAddUncompletedToday && needLunch) {
+        if (dishesPerMeal == 1 || dayVeggieSidePool.isEmpty) {
+          dayMealsList.add(_formatRecipeForMeal(lRecipe, lunchType, targetKcal: lTargetKcal));
+        } else if (dishesPerMeal == 2) {
+          final mainKcal = lTargetKcal != null ? (lTargetKcal * 0.74).round() : null;
+          final vegKcal = lTargetKcal != null ? (lTargetKcal - mainKcal!) : null;
+          final lVeg = _pickNonOverlappingSide(dayVeggieSidePool, lRecipe, dayIdx * 2);
+          dayMealsList.add(_formatRecipeForMeal(lRecipe, lunchType, targetKcal: mainKcal, dishRole: 'Món chính'));
+          dayMealsList.add(_formatRecipeForMeal(lVeg, lunchType, targetKcal: vegKcal, dishRole: 'Món rau/canh'));
+        } else {
+          final mainKcal = lTargetKcal != null ? (lTargetKcal * 0.56).round() : null;
+          final sideKcal = lTargetKcal != null ? (lTargetKcal * 0.26).round() : null;
+          final vegKcal = lTargetKcal != null ? (lTargetKcal - mainKcal! - sideKcal!) : null;
+          final lSide = _pickNonOverlappingSide(accompanimentPool, lRecipe, dayIdx * 2);
+          final lVeg = _pickNonOverlappingSide(dayVeggieSidePool, lRecipe, dayIdx * 2);
+          dayMealsList.add(_formatRecipeForMeal(lRecipe, lunchType, targetKcal: mainKcal, dishRole: 'Món chính'));
+          dayMealsList.add(_formatRecipeForMeal(lSide, lunchType, targetKcal: sideKcal, dishRole: 'Món ăn kèm'));
+          dayMealsList.add(_formatRecipeForMeal(lVeg, lunchType, targetKcal: vegKcal, dishRole: 'Món rau/canh'));
+        }
+      }
+
+      // --- BỮA TỐI (1, 2 hoặc 3 món) ---
+      addCompletedForSlot('dinner');
+      if (canAddUncompletedToday && needDinner) {
+        if (dishesPerMeal == 1 || dayVeggieSidePool.isEmpty) {
+          dayMealsList.add(_formatRecipeForMeal(dRecipe, dinnerType, targetKcal: dTargetKcal));
+        } else if (dishesPerMeal == 2) {
+          final mainKcal = dTargetKcal != null ? (dTargetKcal * 0.74).round() : null;
+          final vegKcal = dTargetKcal != null ? (dTargetKcal - mainKcal!) : null;
+          final dVeg = _pickNonOverlappingSide(dayVeggieSidePool, dRecipe, dayIdx * 2 + 1);
+          dayMealsList.add(_formatRecipeForMeal(dRecipe, dinnerType, targetKcal: mainKcal, dishRole: 'Món chính'));
+          dayMealsList.add(_formatRecipeForMeal(dVeg, dinnerType, targetKcal: vegKcal, dishRole: 'Món rau/canh'));
+        } else {
+          final mainKcal = dTargetKcal != null ? (dTargetKcal * 0.56).round() : null;
+          final sideKcal = dTargetKcal != null ? (dTargetKcal * 0.26).round() : null;
+          final vegKcal = dTargetKcal != null ? (dTargetKcal - mainKcal! - sideKcal!) : null;
+          final dSide = _pickNonOverlappingSide(accompanimentPool, dRecipe, dayIdx * 2 + 1);
+          final dVeg = _pickNonOverlappingSide(dayVeggieSidePool, dRecipe, dayIdx * 2 + 1);
+          dayMealsList.add(_formatRecipeForMeal(dRecipe, dinnerType, targetKcal: mainKcal, dishRole: 'Món chính'));
+          dayMealsList.add(_formatRecipeForMeal(dSide, dinnerType, targetKcal: sideKcal, dishRole: 'Món ăn kèm'));
+          dayMealsList.add(_formatRecipeForMeal(dVeg, dinnerType, targetKcal: vegKcal, dishRole: 'Món rau/canh'));
+        }
+      }
+
+      // --- BỮA PHỤ ---
+      addCompletedForSlot('snack');
+      if (canAddUncompletedToday && needSnack) {
+        dayMealsList.add(_formatRecipeForMeal(sRecipe, 'Bữa Phụ', targetKcal: sTargetKcal, dishRole: dishesPerMeal > 1 ? 'Bữa phụ' : null));
       }
 
       days.add({
@@ -714,16 +1050,69 @@ class NutriGymChatService {
         'cookType': cookType,
         'notes': notes,
         if (defrostAlert != null) 'defrostAlert': defrostAlert,
-        'meals': [
-          _formatRecipeForMeal(bRecipe, 'Bữa Sáng', targetKcal: bTargetKcal),
-          _formatRecipeForMeal(lRecipe, isMealPrepDay ? 'Bữa Trưa (Meal Prep)' : 'Bữa Trưa', targetKcal: lTargetKcal),
-          _formatRecipeForMeal(dRecipe, isMealPrepDay ? 'Bữa Tối (Meal Prep)' : 'Bữa Tối', targetKcal: dTargetKcal),
-          _formatRecipeForMeal(sRecipe, 'Bữa Phụ', targetKcal: sTargetKcal),
-        ],
+        'meals': dayMealsList,
       });
     }
 
     // 9. Tính tổng và trung bình Macros
+    // 9.2. Tận dụng ngay các hộp Meal Prep cấp đông sẵn có trong Ngăn đông (từ Ngày 1) khi dùng Tủ lạnh
+    if (sourceMode != 'market_only' && fridgeItems.isNotEmpty) {
+      final availableBoxes = fridgeItems
+          .where((f) =>
+              (f['isMealPrepBox'] == true || (f['name']?.toString() ?? '').startsWith('Hộp ')) &&
+              ((f['quantity'] as num?)?.toInt() ?? 1) > 0)
+          .map((f) => {
+                'name': (f['name'] ?? 'Hộp Meal Prep').toString(),
+                'remaining': (f['quantity'] as num?)?.toInt() ?? 1,
+                'kcal': (f['kcalPer100g'] as num?)?.toInt() ?? 220,
+                'protein': (f['protein'] as num?)?.toInt() ?? 24,
+                'carbs': (f['carbs'] as num?)?.toInt() ?? 18,
+                'fat': (f['fat'] as num?)?.toInt() ?? 6,
+                'grams': (f['gramsPerPortion'] as num?)?.toInt() ?? 180,
+              })
+          .toList();
+
+      if (availableBoxes.isNotEmpty) {
+        int boxCursor = 0;
+        for (int dIdx = 0; dIdx < days.length; dIdx++) {
+          final dMeals = days[dIdx]['meals'] as List? ?? [];
+          for (int mIdx = 0; mIdx < dMeals.length; mIdx++) {
+            while (boxCursor < availableBoxes.length && (availableBoxes[boxCursor]['remaining'] as int) <= 0) {
+              boxCursor++;
+            }
+            if (boxCursor >= availableBoxes.length) break;
+
+            final meal = dMeals[mIdx];
+            if (meal is! Map || meal['alreadyEaten'] == true) continue;
+            final mealType = (meal['mealType'] ?? '').toString();
+            if (mealType != 'Bữa trưa' && mealType != 'Bữa tối') continue;
+
+            final box = availableBoxes[boxCursor];
+            box['remaining'] = (box['remaining'] as int) - 1;
+            final boxName = box['name'].toString();
+            final grams = box['grams'] as int;
+
+            dMeals[mIdx] = {
+              ...meal,
+              'title': '$boxName (${grams}g • Hâm nóng từ Ngăn đông)',
+              'kcal': box['kcal'],
+              'protein': box['protein'],
+              'carbs': box['carbs'],
+              'fat': box['fat'],
+              'isMealPrep': true,
+              'isFreezable': true,
+              'fromExistingBox': true,
+              'dishRole': '🍱 Hộp Meal Prep sẵn có',
+              'ingredients': [
+                {'name': boxName, 'amount': grams, 'unit': 'g'},
+              ],
+            };
+          }
+          if (boxCursor >= availableBoxes.length) break;
+        }
+      }
+    }
+
     int totalKcalSum = 0;
     int totalProSum = 0;
     int totalCarbsSum = 0;
@@ -737,11 +1126,16 @@ class NutriGymChatService {
         totalCarbsSum += (meal['carbs'] as num).toInt();
         totalFatSum += (meal['fat'] as num).toInt();
 
+        if (meal['alreadyEaten'] == true || meal['fromExistingBox'] == true) continue;
         final ings = meal['ingredients'] as List? ?? [];
         for (final ing in ings) {
-          final name = ing['name'].toString().trim();
+          final rawName = ing['name'].toString().trim();
+          final rawIngredient = IngredientNormalizer.toRawGroceryIngredient(rawName);
+          final name = IngredientNormalizer.canonicalizeName(rawIngredient);
+          if (name.isEmpty || IngredientNormalizer.isFinishedDishName(name)) continue;
           final unit = (ing['unit'] ?? 'g').toString().trim();
           final amount = (ing['amount'] as num).toDouble();
+          if (amount <= 0) continue;
           final key = '${name.toLowerCase()}__${unit.toLowerCase()}';
           if (ingredientNeeds.containsKey(key)) {
             ingredientNeeds[key]!['amount'] = (ingredientNeeds[key]!['amount'] as double) + amount;
@@ -750,6 +1144,12 @@ class NutriGymChatService {
           }
         }
       }
+    }
+
+    // 9.5. Tổng hợp lịch nấu mẻ Meal Prep cấp đông ngay trong Ngày 1 (nếu có ngày Meal Prep)
+    final batchPrepTask = _buildBatchPrepTask(days);
+    if (batchPrepTask != null && days.isNotEmpty) {
+      days[0]['batchPrepTask'] = batchPrepTask;
     }
 
     final avgDailyKcal = (totalKcalSum / days.length).round();
@@ -776,6 +1176,7 @@ class NutriGymChatService {
         final name = entry['name'].toString();
         final unit = entry['unit'].toString();
         final neededVal = (entry['amount'] as double).ceil();
+        if (neededVal <= 0 || IngredientNormalizer.isFinishedDishName(name)) return;
         int inFridgeVal = 0;
         final isGramUnit = unit.toLowerCase() == 'g' || unit.toLowerCase() == 'gram';
         if (sourceMode == 'hybrid' && isGramUnit) {
@@ -817,30 +1218,34 @@ class NutriGymChatService {
       planModeTitle = 'Carb Cycling chu kỳ tập luyện';
     }
 
+    final String dishModeLabel = dishesPerMeal == 1
+        ? '1 món/bữa (Gọn nhẹ)'
+        : (dishesPerMeal == 2 ? '2 món/bữa chính (Chính + Rau/Canh)' : '3 món/bữa chính (Đầy đủ mâm cơm)');
+
     String planTypeName = 'Kế hoạch Thực Đơn';
     String introText = '';
     if (sourceMode == 'hybrid') {
       planTypeName = 'Tối ưu Tủ Lạnh & Mua Bù Đắp';
       introText = '🤖 **NutriGym AI đã lập Kế Hoạch Kết Hợp Tủ Lạnh & Đi Chợ ($daysCount ngày)!**\n\n'
-          'Mục tiêu: **$goal** • Chế độ: **$planModeTitle**\n'
+          'Mục tiêu: **$goal** • Chế độ: **$planModeTitle** • **$dishModeLabel**\n'
           'Macros TB: **${avgDailyKcal} kcal / ${avgDailyPro}g Protein / ${avgDailyCarbs}g Carbs / ${avgDailyFat}g Fat** (Đã đạt đủ 100% Calo mục tiêu).\n\n'
           'Thực đơn ưu tiên dùng đồ có sẵn trong tủ lạnh và bổ sung nguyên liệu mua bù đắp từ chợ để đảm bảo chuẩn năng lượng thể hình.\n'
           '${safeguards.isNotEmpty ? '\n' + safeguards.join('\n') + '\n\n' : ''}'
-          'Bạn có thể bấm **Chỉnh sửa thực đơn** để đổi món bất kỳ lúc nào.';
+          'Bạn có thể bấm **Chỉnh sửa thực đơn** để đổi hoặc thêm món vào từng bữa bất kỳ lúc nào.';
     } else if (sourceMode == 'market_only') {
       planTypeName = 'Đi Chợ Mua Mới Toàn Bộ';
       introText = '🤖 **NutriGym AI đã lập Kế Hoạch Thực Đơn Đi Chợ Toàn Bộ ($daysCount ngày)!**\n\n'
-          'Mục tiêu: **$goal** • Chế độ: **$planModeTitle**\n'
+          'Mục tiêu: **$goal** • Chế độ: **$planModeTitle** • **$dishModeLabel**\n'
           'Macros TB: **${avgDailyKcal} kcal / ${avgDailyPro}g Protein / ${avgDailyCarbs}g Carbs / ${avgDailyFat}g Fat** (Đã đạt đủ 100% Calo mục tiêu).\n\n'
           'Thực đơn sử dụng kho công thức phong phú chuẩn Gymer, toàn bộ nguyên liệu được lên danh sách đi chợ mới.\n'
           '${safeguards.isNotEmpty ? '\n' + safeguards.join('\n') + '\n\n' : ''}'
-          'Bạn có thể bấm **Chỉnh sửa thực đơn** để đổi món bất kỳ lúc nào.';
+          'Bạn có thể bấm **Chỉnh sửa thực đơn** để đổi hoặc thêm món vào từng bữa bất kỳ lúc nào.';
     } else {
       planTypeName = 'Tối ưu từ Tủ Lạnh có sẵn';
       introText = '🤖 **NutriGym AI đã lập xong Thực Đơn Tối Ưu từ Tủ Lạnh ($daysCount ngày)!**\n\n'
-          'Thực đơn tận dụng thực phẩm sẵn có trong tủ lạnh cho mục tiêu **$goal** (${targetCalories} kcal, ${targetProtein}g đạm/ngày) với chế độ **$planModeTitle**.\n'
+          'Thực đơn tận dụng thực phẩm sẵn có trong tủ lạnh cho mục tiêu **$goal** (${targetCalories} kcal, ${targetProtein}g đạm/ngày) với chế độ **$planModeTitle** • **$dishModeLabel**.\n'
           '${safeguards.isNotEmpty ? '\n' + safeguards.join('\n') + '\n\n' : ''}'
-          'Bạn có thể bấm **Chỉnh sửa thực đơn** để đổi món hoặc lưu vào Lịch!';
+          'Bạn có thể bấm **Chỉnh sửa thực đơn** để đổi hoặc thêm món vào từng bữa!';
     }
 
     final mealPlanData = {
@@ -852,6 +1257,7 @@ class NutriGymChatService {
       'targetProtein': targetProtein,
       'daysCount': daysCount,
       'prepMode': prepMode,
+      'dishesPerMeal': dishesPerMeal,
       'avgDailyKcal': avgDailyKcal,
       'avgDailyPro': avgDailyPro,
       'avgDailyCarbs': avgDailyCarbs,
@@ -865,6 +1271,7 @@ class NutriGymChatService {
       'medicalNote': activeMedical.isNotEmpty ? activeMedical.join(', ') : 'Bình thường',
       'days': days,
       'shoppingList': shoppingList,
+      'batchPrepTask': ?batchPrepTask,
       'isConfirmedAndSaved': false,
       'isCarbCycling': prepMode == 'carb_cycling',
     };
@@ -1050,6 +1457,58 @@ class NutriGymChatService {
           {'name': 'Ức gà phi lê tươi', 'amount': 220, 'unit': 'g'},
           {'name': 'Cơm gạo lứt', 'amount': 150, 'unit': 'g'},
           {'name': 'Bông cải xanh', 'amount': 100, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Thịt bò hầm tiêu đen & Khoai lang nướng',
+        'type': 'Bữa Trưa',
+        'kcal': 550,
+        'protein': 44,
+        'carbs': 50,
+        'fat': 14,
+        'ingredients': [
+          {'name': 'Thịt thăn bò nạc', 'amount': 210, 'unit': 'g'},
+          {'name': 'Khoai lang tươi', 'amount': 160, 'unit': 'g'},
+          {'name': 'Cà rốt tươi', 'amount': 70, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Ức gà viên nướng sốt cà chua & Mì Ý nguyên cám',
+        'type': 'Bữa Trưa',
+        'kcal': 540,
+        'protein': 45,
+        'carbs': 54,
+        'fat': 10,
+        'ingredients': [
+          {'name': 'Ức gà phi lê tươi', 'amount': 220, 'unit': 'g'},
+          {'name': 'Mì Ý nguyên cám Spaghetti', 'amount': 130, 'unit': 'g'},
+          {'name': 'Cà chua tươi', 'amount': 90, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Cá hồi nướng sốt cam mật ong & Cơm gạo lứt',
+        'type': 'Bữa Tối',
+        'kcal': 535,
+        'protein': 39,
+        'carbs': 42,
+        'fat': 20,
+        'ingredients': [
+          {'name': 'Phi lê cá hồi tươi', 'amount': 190, 'unit': 'g'},
+          {'name': 'Cơm gạo lứt', 'amount': 130, 'unit': 'g'},
+          {'name': 'Bông cải xanh', 'amount': 100, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Thịt thăn heo kho tiêu & Cơm gạo lứt',
+        'type': 'Bữa Tối',
+        'kcal': 515,
+        'protein': 41,
+        'carbs': 48,
+        'fat': 12,
+        'ingredients': [
+          {'name': 'Thịt thăn heo nạc', 'amount': 200, 'unit': 'g'},
+          {'name': 'Cơm gạo lứt', 'amount': 140, 'unit': 'g'},
+          {'name': 'Đậu cô ve', 'amount': 90, 'unit': 'g'},
         ],
       },
       {
@@ -1439,11 +1898,244 @@ class NutriGymChatService {
     return null;
   }
 
+  static Map<String, dynamic> _pickNonOverlappingSide(
+    List<Map<String, dynamic>> pool,
+    Map<String, dynamic> mainDish,
+    int seedIdx,
+  ) {
+    if (pool.isEmpty) return mainDish;
+    final mainTitle = (mainDish['title'] ?? mainDish['name'] ?? '').toString().toLowerCase();
+    for (int offset = 0; offset < pool.length; offset++) {
+      final candidate = pool[(seedIdx + offset) % pool.length];
+      final cTitle = (candidate['title'] ?? candidate['name'] ?? '').toString().toLowerCase();
+      final overlap = (mainTitle.contains('gạo lứt') && cTitle.contains('gạo lứt')) ||
+          (mainTitle.contains('khoai lang') && cTitle.contains('khoai lang')) ||
+          (mainTitle.contains('bông cải') && cTitle.contains('bông cải')) ||
+          (mainTitle.contains('salad') && cTitle.contains('salad')) ||
+          (mainTitle.contains('trứng') && cTitle.contains('trứng'));
+      if (!overlap) return candidate;
+    }
+    return pool[seedIdx % pool.length];
+  }
+
+  static List<Map<String, dynamic>> _getSafeVeggieSideRecipes({
+    required List<String> activeAllergies,
+    required List<String> activeMedical,
+  }) {
+    final allSides = [
+      {
+        'title': 'Canh cải bó xôi nấu đậu hũ non thanh mát',
+        'kcal': 95,
+        'protein': 7,
+        'carbs': 7,
+        'fat': 4,
+        'ingredients': [
+          {'name': 'Cải bó xôi', 'amount': 120, 'unit': 'g'},
+          {'name': 'Đậu hũ non', 'amount': 80, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Bông cải xanh & Cà rốt hấp dầu ô liu',
+        'kcal': 105,
+        'protein': 5,
+        'carbs': 14,
+        'fat': 3,
+        'ingredients': [
+          {'name': 'Bông cải xanh', 'amount': 150, 'unit': 'g'},
+          {'name': 'Cà rốt', 'amount': 60, 'unit': 'g'},
+          {'name': 'Dầu ô liu', 'amount': 5, 'unit': 'ml'},
+        ],
+      },
+      {
+        'title': 'Đậu cô ve & Bắp ngọt hấp dầu ô liu',
+        'kcal': 110,
+        'protein': 5,
+        'carbs': 16,
+        'fat': 3,
+        'ingredients': [
+          {'name': 'Đậu cô ve', 'amount': 140, 'unit': 'g'},
+          {'name': 'Bắp ngọt tách hạt', 'amount': 60, 'unit': 'g'},
+          {'name': 'Dầu ô liu', 'amount': 4, 'unit': 'ml'},
+        ],
+      },
+      {
+        'title': 'Canh bí đao nấu gừng tươi thanh nhiệt',
+        'kcal': 75,
+        'protein': 3,
+        'carbs': 13,
+        'fat': 1,
+        'ingredients': [
+          {'name': 'Bí đao', 'amount': 180, 'unit': 'g'},
+          {'name': 'Gừng tươi', 'amount': 10, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Salad dưa leo cà chua bi trộn dầu ô liu',
+        'kcal': 110,
+        'protein': 3,
+        'carbs': 11,
+        'fat': 6,
+        'ingredients': [
+          {'name': 'Dưa leo', 'amount': 120, 'unit': 'g'},
+          {'name': 'Cà chua bi', 'amount': 100, 'unit': 'g'},
+          {'name': 'Dầu ô liu', 'amount': 6, 'unit': 'ml'},
+        ],
+      },
+      {
+        'title': 'Măng tây & Nấm đùi gà áp chảo tỏi',
+        'kcal': 115,
+        'protein': 5,
+        'carbs': 12,
+        'fat': 5,
+        'ingredients': [
+          {'name': 'Măng tây', 'amount': 120, 'unit': 'g'},
+          {'name': 'Nấm đùi gà', 'amount': 80, 'unit': 'g'},
+          {'name': 'Dầu ô liu', 'amount': 5, 'unit': 'ml'},
+        ],
+      },
+      {
+        'title': 'Canh rau cải ngọt gừng thanh đạm',
+        'kcal': 80,
+        'protein': 4,
+        'carbs': 10,
+        'fat': 2,
+        'ingredients': [
+          {'name': 'Rau cải ngọt', 'amount': 160, 'unit': 'g'},
+          {'name': 'Gừng tươi', 'amount': 8, 'unit': 'g'},
+        ],
+      },
+    ];
+
+    final filtered = allSides.where((r) {
+      return _isRecipeSafeForUser(
+        recipe: r,
+        activeAllergies: activeAllergies,
+        activeMedical: activeMedical,
+      );
+    }).toList();
+    return filtered.isNotEmpty ? filtered : allSides;
+  }
+
+  static List<Map<String, dynamic>> _getSafeAccompanimentRecipes({
+    required List<String> activeAllergies,
+    required List<String> activeMedical,
+  }) {
+    final allAccomp = [
+      {
+        'title': 'Cơm gạo lứt dẻo rắc mè',
+        'kcal': 175,
+        'protein': 4,
+        'carbs': 36,
+        'fat': 2,
+        'ingredients': [
+          {'name': 'Gạo lứt', 'amount': 60, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Khoai lang mật luộc chín mềm',
+        'kcal': 160,
+        'protein': 3,
+        'carbs': 37,
+        'fat': 1,
+        'ingredients': [
+          {'name': 'Khoai lang', 'amount': 160, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Trứng gà luộc lòng đào (2 quả)',
+        'kcal': 145,
+        'protein': 12,
+        'carbs': 1,
+        'fat': 10,
+        'ingredients': [
+          {'name': 'Trứng gà', 'amount': 2, 'unit': 'quả'},
+        ],
+      },
+      {
+        'title': 'Đậu hũ non hấp xì dầu gừng',
+        'kcal': 135,
+        'protein': 12,
+        'carbs': 5,
+        'fat': 7,
+        'ingredients': [
+          {'name': 'Đậu hũ non', 'amount': 150, 'unit': 'g'},
+        ],
+      },
+      {
+        'title': 'Bắp ngọt luộc nguyên hạt',
+        'kcal': 150,
+        'protein': 5,
+        'carbs': 31,
+        'fat': 2,
+        'ingredients': [
+          {'name': 'Bắp ngọt', 'amount': 150, 'unit': 'g'},
+        ],
+      },
+    ];
+
+    final filtered = allAccomp.where((r) {
+      return _isRecipeSafeForUser(
+        recipe: r,
+        activeAllergies: activeAllergies,
+        activeMedical: activeMedical,
+      );
+    }).toList();
+    return filtered.isNotEmpty ? filtered : allAccomp;
+  }
+
+  /// Kiểm tra món ăn có phù hợp để nấu Meal Prep cấp đông nhiều ngày hay không.
+  /// Loại trừ salad, rau sống, dưa leo, cà chua sống, canh nhiều nước, cháo, nấm, măng tây, tôm xào.
+  static bool isFreezableDishName(String rawTitle, {List<dynamic>? ingredients}) {
+    final buf = StringBuffer(rawTitle);
+    if (ingredients != null) {
+      for (final ing in ingredients) {
+        if (ing is Map) {
+          buf.write(' ${ing['name'] ?? ''}');
+        } else {
+          buf.write(' $ing');
+        }
+      }
+    }
+    final norm = IngredientNormalizer.removeDiacritics(buf.toString().toLowerCase())
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    const nonFreezableKeywords = [
+      'salad',
+      'xa lach',
+      'dua leo',
+      'ca chua bi',
+      'canh ',
+      'bi dao',
+      'chao ',
+      'sua chua',
+      'sinh to',
+      'nam ',
+      'nam dui ga',
+      'nam dong co',
+      'nam huong',
+      'mang tay',
+      'tom ',
+      'cai bo xoi',
+      'cai ngot',
+      'dau hu non',
+      'trung op',
+      'trung ga luoc',
+      'banh mi',
+      'banh wrap',
+    ];
+    for (final kw in nonFreezableKeywords) {
+      if (norm.contains(kw)) return false;
+    }
+    return true;
+  }
+
   static Map<String, dynamic> _formatRecipeForMeal(
     Map<String, dynamic> r,
     String type, {
     double scaleFactor = 1.0,
     int? targetKcal,
+    String? dishRole,
   }) {
     final title = (r['title'] ?? r['name'] ?? 'Món ăn').toString();
     final baseKcal = (r['kcal'] is num) ? (r['kcal'] as num).round() : ((r['calories'] is num) ? (r['calories'] as num).round() : 400);
@@ -1497,6 +2189,8 @@ class NutriGymChatService {
       'carbs': carb,
       'fat': fat,
       'ingredients': parsedIngs,
+      'isFreezable': isFreezableDishName(title, ingredients: parsedIngs),
+      'dishRole': ?dishRole,
     };
   }
 }

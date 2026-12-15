@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
+import 'package:flutter/services.dart';
 import '../main.dart'; // Để navigate tới MainScreen
 import '../services/api_service.dart';
-// Các màn hình phụ
-import 'register_screen.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
 import 'forgot_password_screen.dart';
 import 'onboarding_screen.dart';
+import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -28,6 +29,13 @@ class _LoginScreenState extends State<LoginScreen> {
     _checkAutoLogin();
   }
 
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadSavedCredentials() async {
     try {
       final creds = await ApiService.getSavedCredentials();
@@ -37,7 +45,9 @@ class _LoginScreenState extends State<LoginScreen> {
           if (creds['email'] != null && creds['email'].toString().isNotEmpty) {
             _emailController.text = creds['email'].toString();
           }
-          if (_rememberMe && creds['password'] != null && creds['password'].toString().isNotEmpty) {
+          if (_rememberMe &&
+              creds['password'] != null &&
+              creds['password'].toString().isNotEmpty) {
             _passwordController.text = creds['password'].toString();
           }
         });
@@ -57,18 +67,22 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => profile == null ? const OnboardingScreen() : const MainScreen()),
+        MaterialPageRoute(
+          builder: (context) =>
+              profile == null ? const OnboardingScreen() : const MainScreen(),
+        ),
       );
     }
   }
 
   Future<void> _login() async {
+    HapticFeedback.selectionClick();
     final email = _emailController.text.trim();
     final password = _passwordController.text;
 
     if (email.isEmpty || password.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Vui lòng nhập email và mật khẩu')),
+        const SnackBar(content: Text('Vui lòng nhập đầy đủ email và mật khẩu.')),
       );
       return;
     }
@@ -84,17 +98,28 @@ class _LoginScreenState extends State<LoginScreen> {
         try {
           profile = await ApiService.getProfile();
         } catch (_) {
-          profile = null;
+          profile = await ApiService.getLocalProfile();
         }
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (context) => (profile == null || profile.isEmpty) ? const OnboardingScreen() : const MainScreen()),
+          MaterialPageRoute(
+            builder: (context) => (profile == null || profile.isEmpty)
+                ? const OnboardingScreen()
+                : const MainScreen(),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
+        final msg = ApiService.friendlyError(
+          e,
+          fallback: 'Đăng nhập thất bại. Vui lòng kiểm tra lại email hoặc mật khẩu.',
+        );
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Đăng nhập thất bại: $e')),
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
         );
       }
     } finally {
@@ -106,270 +131,300 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _showServerSettingsDialog() {
+  Future<void> _showServerSettingsDialog() async {
     final urlController = TextEditingController(text: ApiService.baseUrl);
-    showDialog(
+    await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.dns_outlined, color: AppColors.primary),
-            const SizedBox(width: 8),
-            Text('Máy chủ Backend', style: AppTypography.titleSmallBold(color: AppColors.onSurface)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Nhập IP mạng LAN hoặc tên miền Cloudflare / Ngrok để kết nối từ xa:',
-              style: AppTypography.bodySmall(color: AppColors.onSurfaceVariant),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: urlController,
-              decoration: InputDecoration(
-                labelText: 'Server URL',
-                hintText: 'http://192.168.1.xx:3000 hoặc https://xxx.ngrok.app',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                isDense: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final scheme = theme.colorScheme;
+        return AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.dns_outlined, color: scheme.primary),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  'Máy chủ Backend',
+                  style: theme.textTheme.titleLarge,
+                ),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await ApiService.setBaseUrl('http://192.168.1.54:3000/api');
-              if (ctx.mounted) Navigator.pop(ctx);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Đã khôi phục địa chỉ mặc định: 192.168.1.54:3000')),
-                );
-              }
-            },
-            child: const Text('Mặc định'),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.onPrimary,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Nhập IP mạng LAN hoặc tên miền Cloudflare / Ngrok để kết nối từ xa:',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  controller: urlController,
+                  decoration: const InputDecoration(
+                    labelText: 'Server URL',
+                    hintText:
+                        'http://192.168.1.xx:3000 hoặc https://xxx.ngrok.app',
+                  ),
+                ),
+              ],
             ),
-            onPressed: () async {
-              final newUrl = urlController.text.trim();
-              if (newUrl.isNotEmpty) {
-                await ApiService.setBaseUrl(newUrl);
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await ApiService.setBaseUrl('http://192.168.1.54:3000/api');
                 if (ctx.mounted) Navigator.pop(ctx);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Đã lưu máy chủ: ${ApiService.baseUrl}')),
+                    const SnackBar(
+                      content: Text(
+                        'Đã khôi phục địa chỉ mặc định: 192.168.1.54:3000',
+                      ),
+                    ),
                   );
                 }
-              }
-            },
-            child: const Text('Lưu'),
-          ),
-        ],
-      ),
+              },
+              child: const Text('Mặc định'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final newUrl = urlController.text.trim();
+                if (newUrl.isNotEmpty) {
+                  await ApiService.setBaseUrl(newUrl);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Đã lưu máy chủ: ${ApiService.baseUrl}'),
+                      ),
+                    );
+                  }
+                }
+              },
+              child: const Text('Lưu'),
+            ),
+          ],
+        );
+      },
     );
+    urlController.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
     return Scaffold(
-      backgroundColor: AppColors.surfaceContainerLowest,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xl,
+              vertical: AppSpacing.md,
+            ),
+            child: AppEntrance(
               child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Align(
-                alignment: Alignment.topRight,
-                child: IconButton(
-                  icon: const Icon(Icons.dns_outlined, color: AppColors.textMuted),
-                  tooltip: 'Cài đặt kết nối máy chủ',
-                  onPressed: _showServerSettingsDialog,
-                ),
-              ),
-              GestureDetector(
-                onLongPress: _showServerSettingsDialog,
-                child: const Icon(Icons.bolt, size: 64, color: AppColors.primary),
-              ),
-              const SizedBox(height: 24),
-              Text(
-                'Chào mừng trở lại',
-                style: AppTypography.displayLarge(color: AppColors.onSurface),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Đăng nhập để tiếp tục hành trình dinh dưỡng',
-                style: AppTypography.bodyMedium(color: AppColors.onSurfaceVariant),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 48),
-              
-              // Email Input
-              TextField(
-                controller: _emailController,
-                keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  labelText: 'Email',
-                  prefixIcon: const Icon(Icons.email_outlined),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppColors.outlineVariant),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppColors.outlineVariant),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppColors.primary, width: 2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              
-              // Password Input
-              TextField(
-                controller: _passwordController,
-                obscureText: _obscurePassword,
-                decoration: InputDecoration(
-                  labelText: 'Mật khẩu',
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscurePassword ? Icons.visibility_off : Icons.visibility,
-                      color: AppColors.onSurfaceVariant,
-                    ),
-                    onPressed: () {
-                      setState(() {
-                        _obscurePassword = !_obscurePassword;
-                      });
-                    },
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppColors.outlineVariant),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppColors.outlineVariant),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: AppColors.primary, width: 2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              
-              // Ghi nhớ tài khoản & Quên mật khẩu
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  InkWell(
-                    onTap: () {
-                      setState(() {
-                        _rememberMe = !_rememberMe;
-                      });
-                    },
-                    borderRadius: BorderRadius.circular(8),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    AppTapFeedback(
+                      onLongPress: _showServerSettingsDialog,
+                      borderRadius: AppRadius.mdAll,
                       child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: Checkbox(
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              borderRadius: AppRadius.mdAll,
+                            ),
+                            child: Icon(
+                              Icons.bolt_rounded,
+                              size: 22,
+                              color: scheme.onPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          Text(
+                            'EATGYM',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              letterSpacing: 1.4,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.dns_outlined,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      tooltip: 'Cài đặt kết nối máy chủ',
+                      onPressed: _showServerSettingsDialog,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xxl),
+                Text(
+                  'Chào mừng\ntrở lại.',
+                  style: theme.textTheme.displayMedium?.copyWith(
+                    height: 1.12,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'Đăng nhập để tiếp tục theo dõi dinh dưỡng và mục tiêu tập luyện của bạn.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: AppSpacing.xxl),
+
+                // Email Input
+                TextField(
+                  controller: _emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Email',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+
+                // Password Input
+                TextField(
+                  controller: _passwordController,
+                  obscureText: _obscurePassword,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _isLoading ? null : _login(),
+                  decoration: InputDecoration(
+                    labelText: 'Mật khẩu',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      tooltip:
+                          _obscurePassword ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+                      icon: Icon(
+                        _obscurePassword
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _obscurePassword = !_obscurePassword;
+                        });
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+
+                // Ghi nhớ tài khoản & Quên mật khẩu
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.xs,
+                  children: [
+                    InkWell(
+                      onTap: () {
+                        setState(() {
+                          _rememberMe = !_rememberMe;
+                        });
+                      },
+                      borderRadius: AppRadius.smAll,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: AppSpacing.xs),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Checkbox(
                               value: _rememberMe,
-                              activeColor: AppColors.primary,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: AppRadius.xsAll,
+                              ),
                               onChanged: (val) {
                                 setState(() {
                                   _rememberMe = val ?? true;
                                 });
                               },
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Ghi nhớ tài khoản',
-                            style: AppTypography.bodySmall(color: AppColors.onSurface),
-                          ),
-                        ],
+                            Text(
+                              'Ghi nhớ tài khoản',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()));
-                    },
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    TextButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ForgotPasswordScreen(),
+                          ),
+                        );
+                      },
+                      child: const Text('Quên mật khẩu?'),
                     ),
-                    child: Text(
-                      'Quên mật khẩu?',
-                      style: AppTypography.bodySmall(color: AppColors.primary).copyWith(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-              
-              // Login Button
-              ElevatedButton(
-                onPressed: _isLoading ? null : _login,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: AppColors.onPrimary,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  elevation: 0,
+                  ],
                 ),
-                child: _isLoading
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Text('ĐĂNG NHẬP', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
-              ),
-              const SizedBox(height: 24),
-              
-              // Register
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text('Chưa có tài khoản?', style: AppTypography.bodyMedium()),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const RegisterScreen()));
-                    },
-                    child: Text(
-                      'Đăng ký ngay',
-                      style: AppTypography.bodyMedium(color: AppColors.primary).copyWith(fontWeight: FontWeight.bold),
+                const SizedBox(height: AppSpacing.lg),
+
+                // Login Button
+                ElevatedButton(
+                  onPressed: _isLoading ? null : _login,
+                  child: _isLoading
+                      ? SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: scheme.onPrimary,
+                          ),
+                        )
+                      : const Text('ĐĂNG NHẬP'),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+
+                // Register
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Chưa có tài khoản?',
+                      style: theme.textTheme.bodyMedium,
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    TextButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const RegisterScreen(),
+                          ),
+                        );
+                      },
+                      child: const Text('Đăng ký ngay'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            ),
           ),
         ),
       ),
-    )));
+    );
   }
 }

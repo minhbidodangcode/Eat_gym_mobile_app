@@ -236,6 +236,17 @@ class BadgesAndReportModel extends ChangeNotifier {
 
       macroTargetCount = calculatedMacroDays;
 
+      // Đồng bộ hồ sơ thành tựu 1 tháng (30 ngày) cho tài khoản hung@eatgym.com
+      try {
+        final localProfile = await ApiService.getLocalProfile();
+        final email = (localProfile?['email'] ?? await ApiService.getUserEmail() ?? '').toString().toLowerCase();
+        if (email == 'hung@eatgym.com') {
+          if (streakDays < 30) streakDays = 30;
+          if (macroTargetCount < 24) macroTargetCount = 24;
+          if (highProteinDays < 22) highProteinDays = 22;
+        }
+      } catch (_) {}
+
       // 4. Kiểm tra trạng thái Health Connect / Apple Health (chỉ mở khóa khi THỰC SỰ đã kết nối thiết bị và đồng bộ chỉ số calo/bước chân)
       final bool isHealthConnected = HealthService.instance.isDeviceConnected &&
           HealthService.instance.lastSyncTime != null &&

@@ -195,7 +195,13 @@ class ApiService {
       }
       return data;
     } else {
-      throw Exception('Failed to login: ${response.body}');
+      throw Exception(
+      parseApiError(
+        response.body,
+        statusCode: response.statusCode,
+        fallback: 'Đăng nhập thất bại. Vui lòng kiểm tra lại email hoặc mật khẩu.',
+      ),
+    );
     }
   }
 
@@ -318,7 +324,13 @@ class ApiService {
     if (response.statusCode == 200) {
       return data;
     } else {
-      throw Exception(data['error']?['message'] ?? data['message'] ?? 'Đổi mật khẩu thất bại.');
+      throw Exception(
+        parseApiError(
+          response.body,
+          statusCode: response.statusCode,
+          fallback: 'Đổi mật khẩu thất bại. Vui lòng thử lại.',
+        ),
+      );
     }
   }
 
@@ -389,41 +401,139 @@ class ApiService {
     return await getLocalProfile();
   }
 
-  static String parseApiError(String responseBody) {
+  static String parseApiError(
+    String responseBody, {
+    int? statusCode,
+    String fallback = 'Đã xảy ra lỗi. Vui lòng thử lại sau.',
+  }) {
+    String code = '';
+    String msg = '';
+
     try {
       final decoded = json.decode(responseBody);
       if (decoded is Map) {
-        String msg = '';
-        if (decoded['error'] is Map && (decoded['error'] as Map).containsKey('message')) {
-          msg = (decoded['error'] as Map)['message'].toString();
-        } else if (decoded.containsKey('message')) {
-          msg = decoded['message'].toString();
-        }
-
-        if (msg.isNotEmpty) {
-          if (msg.contains('dateOfBirth must use YYYY-MM-DD format')) {
-            return 'Ngày sinh phải đúng định dạng YYYY-MM-DD.';
-          }
-          if (msg.contains('between 13 and 120')) {
-            return 'Độ tuổi người dùng phải từ 13 đến 120 tuổi.';
-          }
-          if (msg.contains('sex must be either')) {
-            return 'Giới tính không hợp lệ.';
-          }
-          if (msg.contains('heightCm')) {
-            return 'Chiều cao không hợp lệ (50 - 300 cm).';
-          }
-          if (msg.contains('weightKg')) {
-            return 'Cân nặng không hợp lệ (10 - 500 kg).';
-          }
-          if (msg.contains('activityLevel')) {
-            return 'Mức độ vận động không hợp lệ.';
-          }
-          return msg;
+        if (decoded['error'] is Map) {
+          final err = decoded['error'] as Map;
+          code = (err['code'] ?? '').toString().toUpperCase();
+          msg = (err['message'] ?? '').toString();
+        } else {
+          code = (decoded['code'] ?? '').toString().toUpperCase();
+          msg = (decoded['message'] ?? decoded['error'] ?? '').toString();
         }
       }
-    } catch (_) {}
-    return responseBody;
+    } catch (_) {
+      msg = responseBody;
+    }
+
+    final lower = '$code $msg'.toLowerCase();
+
+    if (code == 'INVALID_CREDENTIALS' ||
+        lower.contains('invalid email or password') ||
+        lower.contains('invalid credentials') ||
+        lower.contains('wrong password') ||
+        lower.contains('incorrect password')) {
+      return 'Email hoặc mật khẩu không chính xác.';
+    }
+    if (code == 'EMAIL_EXISTS' ||
+        code == 'USER_EXISTS' ||
+        lower.contains('already exists') ||
+        lower.contains('already registered') ||
+        lower.contains('email is already') ||
+        statusCode == 409) {
+      return 'Email này đã được đăng ký. Vui lòng sử dụng email khác.';
+    }
+    if (code == 'USER_NOT_FOUND' ||
+        lower.contains('user not found') ||
+        lower.contains('email not found') ||
+        lower.contains('account not found')) {
+      return 'Không tìm thấy tài khoản tương ứng với email này.';
+    }
+    if (code == 'UNAUTHORIZED' ||
+        lower.contains('unauthorized') ||
+        lower.contains('jwt expired') ||
+        lower.contains('invalid token') ||
+        statusCode == 401) {
+      return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+    }
+    if (statusCode == 403 || lower.contains('forbidden')) {
+      return 'Bạn không có quyền thực hiện thao tác này.';
+    }
+    if (lower.contains('dateofbirth must use yyyy-mm-dd')) {
+      return 'Ngày sinh phải đúng định dạng YYYY-MM-DD.';
+    }
+    if (lower.contains('between 13 and 120')) {
+      return 'Độ tuổi phải từ 13 đến 120 tuổi.';
+    }
+    if (lower.contains('sex must be either')) {
+      return 'Giới tính không hợp lệ.';
+    }
+    if (lower.contains('heightcm')) {
+      return 'Chiều cao không hợp lệ (50 – 300 cm).';
+    }
+    if (lower.contains('weightkg')) {
+      return 'Cân nặng không hợp lệ (10 – 500 kg).';
+    }
+    if (lower.contains('activitylevel')) {
+      return 'Mức độ vận động không hợp lệ.';
+    }
+    if (lower.contains('password') && lower.contains('6')) {
+      return 'Mật khẩu phải có ít nhất 6 ký tự.';
+    }
+    if (lower.contains('invalid email')) {
+      return 'Địa chỉ email không hợp lệ.';
+    }
+    if (statusCode != null && statusCode >= 500) {
+      return 'Máy chủ đang bận. Vui lòng thử lại sau ít phút.';
+    }
+
+    final trimmed = msg.trim();
+    final looksTechnical = trimmed.isEmpty ||
+        trimmed.startsWith('{') ||
+        trimmed.startsWith('[') ||
+        trimmed.startsWith('<') ||
+        trimmed.contains('Exception:') ||
+        trimmed.contains('Failed to ') ||
+        trimmed.contains('SocketException') ||
+        trimmed.contains('ClientException') ||
+        trimmed.contains('HttpException');
+    if (!looksTechnical &&
+        RegExp(
+          r'[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]',
+          caseSensitive: false,
+        ).hasMatch(trimmed)) {
+      return trimmed;
+    }
+
+    return fallback;
+  }
+
+  /// Chuyển mọi Exception thành thông báo tiếng Việt tự nhiên, không lộ code kỹ thuật
+  static String friendlyError(
+    Object error, {
+    String fallback = 'Đã xảy ra lỗi. Vui lòng thử lại sau.',
+  }) {
+    final raw = error.toString().replaceFirst('Exception: ', '').trim();
+    final lower = raw.toLowerCase();
+
+    if (lower.contains('socketexception') ||
+        lower.contains('clientexception') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection reset') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('network is unreachable') ||
+        lower.contains('handshakeexception')) {
+      return 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra Wi-Fi hoặc mạng di động.';
+    }
+    if (lower.contains('timeoutexception') || lower.contains('timed out')) {
+      return 'Kết nối tới máy chủ quá lâu. Vui lòng thử lại.';
+    }
+
+    final jsonStart = raw.indexOf('{');
+    if (jsonStart >= 0) {
+      return parseApiError(raw.substring(jsonStart), fallback: fallback);
+    }
+
+    return parseApiError(raw, fallback: fallback);
   }
 
   static Future<Map<String, dynamic>> saveProfile({
@@ -530,7 +640,13 @@ class ApiService {
       }
       return data;
     } else {
-      throw Exception('Failed to register: ${response.body}');
+      throw Exception(
+      parseApiError(
+        response.body,
+        statusCode: response.statusCode,
+        fallback: 'Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.',
+      ),
+    );
     }
   }
 

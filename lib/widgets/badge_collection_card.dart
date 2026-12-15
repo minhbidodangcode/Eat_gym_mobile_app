@@ -112,7 +112,7 @@ class BadgeCollectionCard extends StatelessWidget {
                           fontSize: 12,
                           fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
                           color: isSelected
-                              ? Colors.black
+                              ? SettingsService.instance.currentOnColor
                               : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
                         ),
                       ),

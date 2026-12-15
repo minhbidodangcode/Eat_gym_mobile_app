@@ -220,9 +220,28 @@ class SettingsService {
         return const Color(0xFFFFB300);
       case 'neon_green':
         return const Color(0xFF00E676);
+      case 'obsidian_black':
       case 'navy_blue':
       default:
         return const Color(0xFF0F172A);
+    }
+  }
+
+  Color get currentOnColor =>
+      currentColor.computeLuminance() > 0.45 ? const Color(0xFF0F172A) : Colors.white;
+
+  String get currentAccentName {
+    switch (accentColorNotifier.value) {
+      case 'neon_green':
+        return 'Xanh lá';
+      case 'cyan_tech':
+        return 'Xanh dương';
+      case 'fire_amber':
+        return 'Vàng';
+      case 'obsidian_black':
+      case 'navy_blue':
+      default:
+        return 'Đen';
     }
   }
 }

@@ -6,7 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
+import '../widgets/app_skeleton.dart';
+import '../widgets/app_state_view.dart';
 import 'cooking_timer_screen.dart';
+import 'smart_fridge_screen.dart';
+import '../services/recipe_bookmark_service.dart';
+import '../widgets/add_to_meal_plan_sheet.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
 import '../services/ai/dietary_safety_service.dart';
@@ -432,6 +438,17 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
       final suffix = await ApiService.getAccountStorageSuffix();
       await prefs.setStringList('eatgym_saved_recipes_ids_$suffix', _savedRecipeIds.toList());
       await prefs.setStringList('eatgym_liked_recipes_ids_$suffix', _likedRecipeIds.toList());
+      if (feedPosts.isNotEmpty) {
+        final savedData = feedPosts
+            .where((p) => _savedRecipeIds.contains(p['id']?.toString()))
+            .toList();
+        final likedData = feedPosts
+            .where((p) => _likedRecipeIds.contains(p['id']?.toString()))
+            .toList();
+        await prefs.setString('eatgym_saved_recipes_data_$suffix', jsonEncode(savedData));
+        await prefs.setString('eatgym_liked_recipes_data_$suffix', jsonEncode(likedData));
+      }
+      RecipeSearchScreen.postsRevisionNotifier.value++;
     } catch (_) {}
   }
 
@@ -509,6 +526,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     return result.isNotEmpty ? result : recipes;
   }
 
+  Future<void> refreshFeed() => _loadFeed();
+
   Future<void> _loadFeed() async {
     setState(() => _isLoading = true);
     try {
@@ -540,7 +559,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                 'authorBadge': 'Gymer Cộng Đồng',
                 'location': 'EatGym Kitchen • Cộng Đồng',
                 'postedTime': 'Cộng đồng',
-                'baseLikes': p['likes_count'] ?? 1,
+                'baseLikes': (p['likes_count'] as num?)?.toInt() ?? 0,
                 'commentsCount': 0,
               })
           .toList();
@@ -550,12 +569,14 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
       if (mounted) {
         setState(() => _isLoading = false);
       }
+      RecipeSearchScreen.postsRevisionNotifier.value++;
     } catch (_) {
       if (mounted) {
         final diversifiedList = _interleaveRecipes(_getCuratedFallbackRecipes());
         final enriched = _enrichRecipesToInstagramPosts(diversifiedList);
         _feedPosts = [..._userPosts, ...enriched];
         setState(() => _isLoading = false);
+        RecipeSearchScreen.postsRevisionNotifier.value++;
       }
     }
   }
@@ -722,11 +743,11 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
         duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
         elevation: 8,
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: AppColorsDark.background,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(
-            color: !isSaved ? const Color(0xFF22C55E) : const Color(0xFFEF4444),
+            color: !isSaved ? AppColors.success : AppColors.macroProtein,
             width: 1.5,
           ),
         ),
@@ -737,8 +758,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: !isSaved
-                    ? const Color(0xFF22C55E).withValues(alpha: 0.2)
-                    : const Color(0xFFEF4444).withValues(alpha: 0.2),
+                    ? AppColors.success.withValues(alpha: 0.2)
+                    : AppColors.macroProtein.withValues(alpha: 0.2),
               ),
               child: Icon(
                 !isSaved ? Icons.bookmark_added_rounded : Icons.bookmark_remove_rounded,
@@ -792,16 +813,16 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF151B18) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
-            final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
-            final subCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-            final bubbleBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+            final textCol = isDark ? Colors.white : AppColorsDark.background;
+            final subCol = isDark ? AppColorsDark.textMuted : AppColors.textMuted;
+            final bubbleBg = isDark ? AppColorsDark.surface : AppColors.surfaceMuted;
 
             return Container(
               height: MediaQuery.of(context).size.height * 0.72,
@@ -817,7 +838,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                      color: isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -839,7 +860,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 10),
-                  Divider(height: 1, color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                  Divider(height: 1, color: isDark ? Colors.white12 : AppColors.outline),
 
                   // Danh sách bình luận
                   Expanded(
@@ -874,7 +895,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                   children: quickReplies.map((q) => ActionChip(
                                     label: Text(q, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: textCol)),
                                     backgroundColor: bubbleBg,
-                                    side: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                                    side: BorderSide(color: isDark ? Colors.white12 : AppColors.outline),
                                     onPressed: () => submitComment(q, setSheetState),
                                   )).toList(),
                                 ),
@@ -933,7 +954,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                   Container(
                     padding: const EdgeInsets.only(top: 8, bottom: 4),
                     decoration: BoxDecoration(
-                      border: Border(top: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0))),
+                      border: Border(top: BorderSide(color: isDark ? Colors.white12 : AppColors.outline)),
                     ),
                     child: Row(
                       children: [
@@ -950,8 +971,12 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                               decoration: InputDecoration(
                                 hintText: 'Viết bình luận...',
                                 hintStyle: TextStyle(fontSize: 13, color: subCol),
+                                filled: false,
                                 isDense: true,
                                 border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                contentPadding: EdgeInsets.zero,
                               ),
                               onSubmitted: (val) => submitComment(val, setSheetState),
                             ),
@@ -962,13 +987,17 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                           onTap: () => submitComment(textCtrl.text, setSheetState),
                           borderRadius: BorderRadius.circular(22),
                           child: Container(
-                            width: 40,
-                            height: 40,
+                            width: AppSpacing.minTouchTarget,
+                            height: AppSpacing.minTouchTarget,
                             decoration: BoxDecoration(
                               color: primaryAccent,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+                            child: Icon(
+                              Icons.send_rounded,
+                              color: AppColors.contrastOn(primaryAccent),
+                              size: 20,
+                            ),
                           ),
                         ),
                       ],
@@ -991,9 +1020,9 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     final imgUrl = (recipe['image'] ?? '').toString();
     final kcal = recipe['kcal'] ?? 350;
     final protein = recipe['protein'] ?? 30;
-    final textCol = isDark ? Colors.white : const Color(0xFF0F172A);
-    final subCol = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-    final boxBg = isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC);
+    final textCol = isDark ? Colors.white : AppColorsDark.background;
+    final subCol = isDark ? AppColorsDark.textMuted : AppColors.textMuted;
+    final boxBg = isDark ? AppColorsDark.surface : AppColors.surfaceTinted;
 
     Widget buildQuickBtn({
       required IconData icon,
@@ -1035,7 +1064,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -1049,7 +1078,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                    color: isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -1067,14 +1096,14 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                 decoration: BoxDecoration(
                   color: boxBg,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                  border: Border.all(color: isDark ? Colors.white12 : AppColors.outline),
                 ),
                 child: Row(
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: imgUrl.startsWith('http')
-                          ? Image.network(imgUrl, width: 52, height: 52, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(width: 52, height: 52, color: primaryAccent.withValues(alpha: 0.15), child: Icon(Icons.restaurant, color: primaryAccent)))
+                          ? Image.network(imgUrl, width: 52, height: 52, cacheWidth: 160, fit: BoxFit.cover, errorBuilder: (_, _, _) => Container(width: 52, height: 52, color: primaryAccent.withValues(alpha: 0.15), child: Icon(Icons.restaurant, color: primaryAccent)))
                           : Container(width: 52, height: 52, color: primaryAccent.withValues(alpha: 0.15), child: Icon(Icons.restaurant, color: primaryAccent)),
                     ),
                     const SizedBox(width: 12),
@@ -1106,7 +1135,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                 children: [
                   buildQuickBtn(
                     icon: Icons.link_rounded,
-                    color: const Color(0xFF2563EB),
+                    color: AppColors.info,
                     label: 'Sao chép\nliên kết',
                     onTap: () async {
                       Navigator.pop(ctx);
@@ -1115,7 +1144,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text('Đã sao chép liên kết "$title"!'),
-                            backgroundColor: const Color(0xFF16A34A),
+                            backgroundColor: AppColors.success,
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -1163,7 +1192,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                 decoration: BoxDecoration(
                   color: boxBg,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                  border: Border.all(color: isDark ? Colors.white12 : AppColors.outline),
                 ),
                 child: Row(
                   children: [
@@ -1220,7 +1249,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     showModalBottomSheet(
       context: activeContext,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : AppColors.surface,
+      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (context) {
         return DraggableScrollableSheet(
@@ -1268,7 +1297,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerLow,
+                        color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerLow,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant.withValues(alpha: 0.5),
@@ -1279,7 +1308,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                           CircleAvatar(
                             radius: 17,
                             backgroundImage: NetworkImage(recipe['authorAvatar'] ?? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'),
-                            backgroundColor: isDark ? const Color(0xFF26322C) : Colors.grey[200],
+                            backgroundColor: isDark ? AppColorsDark.surfaceVariant : Colors.grey[200],
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -1321,7 +1350,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                   recipe['authorBadge'] ?? 'Đầu bếp EatClean',
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                                   ),
                                 ),
                               ],
@@ -1404,9 +1433,9 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 margin: const EdgeInsets.only(bottom: 8),
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
-                                  color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerLow,
+                                  color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerLow,
                                   borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                                  border: Border.all(color: isDark ? Colors.white12 : AppColors.outline),
                                 ),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1449,7 +1478,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                             Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerLow,
+                                color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerLow,
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Text(
@@ -1464,6 +1493,67 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     },
                   ),
                   const SizedBox(height: 24),
+                  // Hàng nút: + Thêm vào bữa (Sáng/Trưa/Tối) + Lưu yêu thích
+                  AnimatedBuilder(
+                    animation: RecipeBookmarkService.instance,
+                    builder: (ctx, _) {
+                      final isFav = RecipeBookmarkService.instance.isFavorite(recipe);
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 48,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.primary,
+                                  side: const BorderSide(color: AppColors.primary, width: 1.4),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                ),
+                                icon: const Icon(Icons.calendar_month_rounded, size: 19),
+                                label: const Text(
+                                  '+ THÊM VÀO BỮA ĂN',
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                ),
+                                onPressed: () {
+                                  Navigator.pop(context);
+                                  AddToMealPlanSheet.show(activeContext, recipe: recipe);
+                                },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 48,
+                            width: 48,
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                side: BorderSide(color: isFav ? AppColors.primary : AppColors.outline),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                              ),
+                              onPressed: () async {
+                                final added = await RecipeBookmarkService.instance.toggleFavorite(recipe);
+                                if (activeContext.mounted) {
+                                  ScaffoldMessenger.of(activeContext).showSnackBar(
+                                    SnackBar(
+                                      content: Text(added ? '❤️ Đã lưu công thức vào Yêu thích!' : 'Đã bỏ lưu công thức.'),
+                                      behavior: SnackBarBehavior.floating,
+                                      duration: const Duration(seconds: 1),
+                                    ),
+                                  );
+                                }
+                              },
+                              child: Icon(
+                                isFav ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                                color: isFav ? AppColors.primary : AppColors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
                     height: 50,
@@ -1476,10 +1566,13 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                       ),
                       icon: const Icon(Icons.timer_outlined),
                       label: Text('BẮT ĐẦU NẤU MÓN NÀY ⏱️', style: AppTypography.titleSmallBold(color: AppColors.onPrimary)),
-                      onPressed: () {
+                      onPressed: () async {
+                        final rootCtx = context;
                         Navigator.pop(context);
+                        final ok = await SmartFridgeScreen.ensureIngredientsBeforeCooking(rootCtx, recipe);
+                        if (!ok || !rootCtx.mounted) return;
                         Navigator.push(
-                          context,
+                          rootCtx,
                           MaterialPageRoute(
                             builder: (_) => CookingTimerScreen(recipe: recipe),
                           ),
@@ -1517,6 +1610,16 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final filteredPosts = _feedPosts.where((p) {
+      if (_activeAllergies.isNotEmpty || _activeMedical.isNotEmpty) {
+        final safetyRes = DietarySafetyService.checkTextSafety(
+          title: (p['title'] ?? '').toString(),
+          ingredients: p['ingredients'] is List ? (p['ingredients'] as List) : null,
+          description: p['description']?.toString(),
+          activeAllergies: _activeAllergies,
+          activeMedical: _activeMedical,
+        );
+        if (!safetyRes.isSafe) return false;
+      }
       if (_selectedFilter == 'Tất cả') return true;
       final tags = (p['tags'] as List?)?.map((t) => t.toString().toLowerCase()).toList() ?? [];
       final title = (p['title'] ?? '').toString().toLowerCase();
@@ -1533,16 +1636,15 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
         FocusManager.instance.primaryFocus?.unfocus();
       },
       child: Scaffold(
-        backgroundColor: isDark ? const Color(0xFF0B0E0D) : AppColors.background,
         appBar: null, // Đã chuyển lên AppHeader chính để tránh bị 2 tầng header
         body: _isLoading
-            ? Center(child: CircularProgressIndicator(color: primaryAccent))
+            ? const AppCardSkeletonList(itemCount: 3, showHeaderBanner: false)
             : RefreshIndicator(
                 onRefresh: () async {
                   _visibleFeedCount = 30;
                   await _loadFeed();
                 },
-                color: primaryAccent,
+                color: Theme.of(context).colorScheme.primary,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (scrollInfo) {
                     if (scrollInfo.metrics.pixels >= scrollInfo.metrics.maxScrollExtent - 500 &&
@@ -1559,16 +1661,31 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                   slivers: [
                     // 1. THANH CHỦ ĐỀ CÔNG THỨC (Đã bỏ story tròn)
                     SliverToBoxAdapter(
-                      child: _buildCategoryFilterChips(isDark, primaryAccent),
+                      child: AppEntrance(
+                        child: _buildCategoryFilterChips(isDark, primaryAccent),
+                      ),
                     ),
 
                     // 2. DANH SÁCH BÀI ĐĂNG CÔNG THỨC KIỂU INSTAGRAM FEED
                     if (filteredPosts.isEmpty)
                       SliverFillRemaining(
-                        child: Center(
-                          child: Text(
-                            'Chưa có công thức cho mục "$_selectedFilter"',
-                            style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600]),
+                        hasScrollBody: false,
+                        child: Padding(
+                          padding: AppSpacing.screenAll,
+                          child: Center(
+                            child: AppEmptyStateView(
+                              icon: Icons.restaurant_menu_rounded,
+                              title: 'Chưa có công thức cho mục "$_selectedFilter"',
+                              description:
+                                  'Thử chọn danh mục khác hoặc quay lại danh sách tất cả công thức.',
+                              actionLabel: _selectedFilter != 'Tất cả'
+                                  ? 'Xem tất cả công thức'
+                                  : null,
+                              actionIcon: Icons.refresh_rounded,
+                              onAction: _selectedFilter != 'Tất cả'
+                                  ? () => setState(() => _selectedFilter = 'Tất cả')
+                                  : null,
+                            ),
                           ),
                         ),
                       )
@@ -1577,7 +1694,9 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                         delegate: SliverChildBuilderDelegate(
                           (context, idx) {
                             final post = filteredPosts[idx];
-                            return _buildInstagramPostCard(post, isDark, primaryAccent);
+                            return RepaintBoundary(
+                              child: _buildInstagramPostCard(post, isDark, primaryAccent),
+                            );
                           },
                           childCount: filteredPosts.length < _visibleFeedCount ? filteredPosts.length : _visibleFeedCount,
                         ),
@@ -1598,7 +1717,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : AppColors.surface,
+      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) {
         String searchQuery = '';
@@ -1659,11 +1778,11 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                     decoration: InputDecoration(
                       hintText: 'Tìm kiếm công thức đã lưu...',
-                      hintStyle: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600]),
-                      prefixIcon: Icon(Icons.search, size: 20, color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600]),
+                      hintStyle: TextStyle(color: isDark ? AppColorsDark.textMuted : Colors.grey[600]),
+                      prefixIcon: Icon(Icons.search, size: 20, color: isDark ? AppColorsDark.textMuted : Colors.grey[600]),
                       isDense: true,
                       filled: true,
-                      fillColor: isDark ? const Color(0xFF202623) : AppColors.surfaceContainerLow,
+                      fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceContainerLow,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide: BorderSide.none,
@@ -1692,7 +1811,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 Text(
                                   'Bấm vào biểu tượng 🔖 trên các bài đăng để lưu công thức yêu thích vào đây nhé!',
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey, fontSize: 13),
+                                  style: TextStyle(color: isDark ? AppColorsDark.textMuted : Colors.grey, fontSize: 13),
                                 ),
                               ],
                             ),
@@ -1701,7 +1820,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                             ? Center(
                                 child: Text(
                                   'Không tìm thấy công thức nào khớp với "$searchQuery"',
-                                  style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey[700]),
+                                  style: TextStyle(color: isDark ? AppColorsDark.textMuted : Colors.grey[700]),
                                 ),
                               )
                             : ListView.separated(
@@ -1712,7 +1831,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                   return Container(
                                     padding: const EdgeInsets.all(10),
                                     decoration: BoxDecoration(
-                                      color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerLow,
+                                      color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerLow,
                                       borderRadius: BorderRadius.circular(14),
                                       border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant.withValues(alpha: 0.3)),
                                     ),
@@ -1726,7 +1845,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                             child: Image.network(
                                               p['image'],
                                               fit: BoxFit.cover,
-                                              errorBuilder: (_, __, ___) => Container(color: isDark ? const Color(0xFF26322C) : Colors.grey[200], child: const Icon(Icons.restaurant)),
+                                              errorBuilder: (_, __, ___) => Container(color: isDark ? AppColorsDark.surfaceVariant : Colors.grey[200], child: const Icon(Icons.restaurant)),
                                             ),
                                           ),
                                         ),
@@ -1748,7 +1867,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                               const SizedBox(height: 4),
                                               Text(
                                                 '⏱️ ${p['time']}p • 🔥 ${p['kcal']} kcal • 🍗 ${p['protein']}g Pro',
-                                                style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : Colors.grey[700]),
+                                                style: TextStyle(fontSize: 11, color: isDark ? AppColorsDark.textMuted : Colors.grey[700]),
                                               ),
                                               const SizedBox(height: 6),
                                               GestureDetector(
@@ -1795,7 +1914,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : AppColors.surface,
+      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) {
         return StatefulBuilder(
@@ -1843,7 +1962,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                   const SizedBox(height: 4),
                   Text(
                     'Quản lý lượt tim, bình luận, sửa hoặc gỡ công thức của bạn',
-                    style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600]),
+                    style: TextStyle(fontSize: 12, color: isDark ? AppColorsDark.textMuted : Colors.grey[600]),
                   ),
                   Divider(height: 20, color: isDark ? Colors.white12 : Colors.grey[300]),
 
@@ -1867,7 +1986,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 Text(
                                   'Bấm vào dấu [+] cạnh chữ EatGym Kitchen để chia sẻ công thức đầu tiên của bạn nhé!',
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey, fontSize: 13),
+                                  style: TextStyle(color: isDark ? AppColorsDark.textMuted : Colors.grey, fontSize: 13),
                                 ),
                                 const SizedBox(height: 16),
                                 ElevatedButton.icon(
@@ -1892,13 +2011,13 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                             itemBuilder: (_, idx) {
                               final post = _userPosts[idx];
                               final isLiked = _likedRecipeIds.contains(post['id']);
-                              final totalLikes = (post['baseLikes'] as int? ?? 1) + (isLiked ? 1 : 0);
+                              final totalLikes = (post['baseLikes'] as int? ?? 0) + (isLiked ? 1 : 0);
                               final comments = _commentsMap[post['id']] ?? [];
 
                               return Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
-                                  color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerLow,
+                                  color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerLow,
                                   borderRadius: BorderRadius.circular(16),
                                   border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant.withValues(alpha: 0.3)),
                                 ),
@@ -1915,7 +2034,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                             child: Image.network(
                                               post['image'],
                                               fit: BoxFit.cover,
-                                              errorBuilder: (_, __, ___) => Container(color: isDark ? const Color(0xFF26322C) : Colors.grey[200], child: const Icon(Icons.restaurant)),
+                                              errorBuilder: (_, __, ___) => Container(color: isDark ? AppColorsDark.surfaceVariant : Colors.grey[200], child: const Icon(Icons.restaurant)),
                                             ),
                                           ),
                                         ),
@@ -1937,7 +2056,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                               const SizedBox(height: 3),
                                               Text(
                                                 'Đăng ${post['postedTime'] ?? "vừa xong"}',
-                                                style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600]),
+                                                style: TextStyle(fontSize: 11, color: isDark ? AppColorsDark.textMuted : Colors.grey[600]),
                                               ),
                                               const SizedBox(height: 4),
                                               Row(
@@ -2032,13 +2151,13 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     showDialog(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        backgroundColor: isDark ? const Color(0xFF191C1B) : Colors.white,
+        backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
         title: Text('Xác nhận gỡ bài đăng?', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
-        content: Text('Bài đăng công thức này sẽ bị xóa khỏi EatGym Kitchen và không thể khôi phục lại.', style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.black87)),
+        content: Text('Bài đăng công thức này sẽ bị xóa khỏi EatGym Kitchen và không thể khôi phục lại.', style: TextStyle(color: isDark ? AppColorsDark.textMuted : Colors.black87)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx),
-            child: Text('Hủy', style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey[700])),
+            child: Text('Hủy', style: TextStyle(color: isDark ? AppColorsDark.textMuted : Colors.grey[700])),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
@@ -2228,7 +2347,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     showModalBottomSheet(
       context: parentContext,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (pickerCtx) {
         return StatefulBuilder(
@@ -2292,14 +2411,14 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.inventory_2_outlined, color: isDark ? primaryAccent : const Color(0xFF2563EB), size: 20),
+                          Icon(Icons.inventory_2_outlined, color: isDark ? primaryAccent : AppColors.info, size: 20),
                           const SizedBox(width: 8),
                           Text(
                             'CHỌN NGUYÊN LIỆU MÓN ĂN',
                             style: GoogleFonts.inter(
                               fontWeight: FontWeight.bold,
                               fontSize: 15,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              color: isDark ? Colors.white : AppColorsDark.background,
                             ),
                           ),
                         ],
@@ -2319,8 +2438,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                     style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 14),
                     decoration: InputDecoration(
                       hintText: 'Tìm nguyên liệu (ức gà, bò, trứng, cá hồi...)...',
-                      hintStyle: TextStyle(color: isDark ? const Color(0xFF64748B) : Colors.grey, fontSize: 13),
-                      prefixIcon: Icon(Icons.search, color: isDark ? primaryAccent : const Color(0xFF0F172A), size: 20),
+                      hintStyle: TextStyle(color: isDark ? AppColors.textMuted : Colors.grey, fontSize: 13),
+                      prefixIcon: Icon(Icons.search, color: isDark ? primaryAccent : AppColorsDark.background, size: 20),
                       suffixIcon: filterQuery.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear, size: 18),
@@ -2332,7 +2451,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                           : null,
                       isDense: true,
                       filled: true,
-                      fillColor: isDark ? const Color(0xFF262E2A) : const Color(0xFFF1F5F9),
+                      fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                     ),
                   ),
@@ -2346,10 +2465,10 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                             leading: Container(
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: (isDark ? primaryAccent : const Color(0xFF2563EB)).withValues(alpha: 0.15),
+                                color: (isDark ? primaryAccent : AppColors.info).withValues(alpha: 0.15),
                                 shape: BoxShape.circle,
                               ),
-                              child: Icon(Icons.add, color: isDark ? primaryAccent : const Color(0xFF2563EB), size: 18),
+                              child: Icon(Icons.add, color: isDark ? primaryAccent : AppColors.info, size: 18),
                             ),
                             title: Text('Thêm: "$filterQuery"', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
                             subtitle: const Text('Thêm nguyên liệu tự nhập vào công thức', style: TextStyle(fontSize: 11.5)),
@@ -2372,7 +2491,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                               height: 40,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: isDark ? const Color(0xFF262E2A) : const Color(0xFFF1F5F9),
+                                color: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted,
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: _buildItemIconWidget(item, size: 24),
@@ -2382,17 +2501,17 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13.5,
-                                color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                color: isDark ? Colors.white : AppColorsDark.background,
                               ),
                             ),
                             subtitle: Text(
                               '${item['amount']} • ${item['desc']}',
                               style: TextStyle(
                                 fontSize: 11.5,
-                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                               ),
                             ),
-                            trailing: Icon(Icons.add_circle_outline, color: isDark ? primaryAccent : const Color(0xFF2563EB), size: 22),
+                            trailing: Icon(Icons.add_circle_outline, color: isDark ? primaryAccent : AppColors.info, size: 22),
                             onTap: () {
                               setParentModalState(() {
                                 ingredientCtrls.add({
@@ -2564,7 +2683,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     showModalBottomSheet(
       context: activeContext,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) {
         return StatefulBuilder(
@@ -2585,7 +2704,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                       width: 40,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                        color: isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -2599,11 +2718,11 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                         style: GoogleFonts.inter(
                           fontWeight: FontWeight.bold,
                           fontSize: 16,
-                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          color: isDark ? Colors.white : AppColorsDark.background,
                         ),
                       ),
                       IconButton(
-                        icon: Icon(Icons.close, size: 20, color: isDark ? Colors.white70 : const Color(0xFF0F172A)),
+                        icon: Icon(Icons.close, size: 20, color: isDark ? Colors.white70 : AppColorsDark.background),
                         onPressed: () => Navigator.pop(ctx),
                       ),
                     ],
@@ -2624,7 +2743,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 13,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  color: isDark ? Colors.white : AppColorsDark.background,
                                 ),
                               ),
                               if (selectedImage.isNotEmpty)
@@ -2651,7 +2770,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                           Container(
                             width: double.infinity,
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerLow,
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerLow,
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(
                                 color: selectedImage.isNotEmpty
@@ -2682,7 +2801,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                         const SizedBox(height: 6),
                                         Text(
                                           'Chưa có ảnh món ăn',
-                                          style: TextStyle(color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600], fontSize: 13),
+                                          style: TextStyle(color: isDark ? AppColorsDark.textMuted : Colors.grey[600], fontSize: 13),
                                         ),
                                       ],
                                     ),
@@ -2780,7 +2899,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                           // Tùy chọn ảnh mẫu chuẩn Gymer
                           Text(
                             'Hoặc chọn nhanh ảnh mẫu Gymer chất lượng cao:',
-                            style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : Colors.grey, fontWeight: FontWeight.w600),
+                            style: TextStyle(fontSize: 11, color: isDark ? AppColorsDark.textMuted : Colors.grey, fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 6),
                           SizedBox(
@@ -2821,23 +2940,23 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              color: isDark ? Colors.white : AppColorsDark.background,
                             ),
                           ),
                           const SizedBox(height: 6),
                           TextField(
                             controller: titleCtrl,
-                            style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 14, fontWeight: FontWeight.w600),
-                            cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                            style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 14, fontWeight: FontWeight.w600),
+                            cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                             decoration: InputDecoration(
                               hintText: 'VD: Ức gà cuộn măng tây sốt tiêu đen...',
-                              hintStyle: TextStyle(color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8), fontSize: 13),
+                              hintStyle: TextStyle(color: isDark ? AppColors.textMuted : AppColorsDark.textMuted, fontSize: 13),
                               isDense: true,
                               filled: true,
-                              fillColor: isDark ? const Color(0xFF202623) : const Color(0xFFF8FAFC),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                              fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceTinted,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                             ),
                           ),
                           const SizedBox(height: 14),
@@ -2855,26 +2974,26 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                       style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 12.5,
-                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                        color: isDark ? Colors.white : AppColorsDark.background,
                                       ),
                                     ),
                                     const SizedBox(height: 6),
                                     TextField(
                                       controller: timeCtrl,
                                       keyboardType: TextInputType.number,
-                                      style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 14, fontWeight: FontWeight.w600),
-                                      cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                                      style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 14, fontWeight: FontWeight.w600),
+                                      cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                                       decoration: InputDecoration(
                                         hintText: '20',
-                                        hintStyle: TextStyle(color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                                        hintStyle: TextStyle(color: isDark ? AppColors.textMuted : AppColorsDark.textMuted),
                                         suffixText: 'phút',
-                                        suffixStyle: TextStyle(color: isDark ? Colors.white70 : const Color(0xFF0F172A), fontWeight: FontWeight.w600),
+                                        suffixStyle: TextStyle(color: isDark ? Colors.white70 : AppColorsDark.background, fontWeight: FontWeight.w600),
                                         isDense: true,
                                         filled: true,
-                                        fillColor: isDark ? const Color(0xFF202623) : const Color(0xFFF8FAFC),
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                                        fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceTinted,
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                                       ),
                                     ),
                                   ],
@@ -2891,27 +3010,56 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                       style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 12.5,
-                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                        color: isDark ? Colors.white : AppColorsDark.background,
                                       ),
                                     ),
                                     const SizedBox(height: 6),
                                     Row(
                                       children: ['Dễ', 'Vừa', 'Khó'].map((diff) {
                                         final isSel = selectedDifficulty == diff;
+                                        final activeBg = isDark ? primaryAccent : AppColorsDark.background;
+                                        final activeFg = isDark ? Colors.black : Colors.white;
                                         return Expanded(
                                           child: Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                                            child: ChoiceChip(
-                                              label: Center(
-                                                child: Text(diff, style: TextStyle(fontSize: 11, fontWeight: isSel ? FontWeight.bold : FontWeight.w600)),
+                                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                                            child: GestureDetector(
+                                              onTap: () => setModalState(() => selectedDifficulty = diff),
+                                              child: AnimatedContainer(
+                                                duration: const Duration(milliseconds: 160),
+                                                padding: const EdgeInsets.symmetric(vertical: 9),
+                                                decoration: BoxDecoration(
+                                                  color: isSel
+                                                      ? activeBg
+                                                      : (isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  border: Border.all(
+                                                    color: isSel
+                                                        ? activeBg
+                                                        : (isDark ? Colors.white12 : AppColors.outlineVariant),
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  mainAxisAlignment: MainAxisAlignment.center,
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    if (isSel) ...[
+                                                      Icon(Icons.check_rounded, size: 13, color: activeFg),
+                                                      const SizedBox(width: 3),
+                                                    ],
+                                                    Text(
+                                                      diff,
+                                                      maxLines: 1,
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight: isSel ? FontWeight.w700 : FontWeight.w600,
+                                                        color: isSel
+                                                            ? activeFg
+                                                            : (isDark ? AppColorsDark.textMuted : AppColorsDark.outline),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
                                               ),
-                                              selected: isSel,
-                                              onSelected: (_) => setModalState(() => selectedDifficulty = diff),
-                                              selectedColor: isDark ? primaryAccent : const Color(0xFF0F172A),
-                                              labelStyle: TextStyle(color: isSel ? (isDark ? Colors.black : Colors.white) : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF334155))),
-                                              backgroundColor: isDark ? const Color(0xFF202623) : const Color(0xFFF1F5F9),
-                                              visualDensity: VisualDensity.compact,
-                                              padding: EdgeInsets.zero,
                                             ),
                                           ),
                                         );
@@ -2933,13 +3081,13 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 13,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  color: isDark ? Colors.white : AppColorsDark.background,
                                 ),
                               ),
                               ElevatedButton.icon(
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: isDark ? primaryAccent.withValues(alpha: 0.2) : const Color(0xFFEFF6FF),
-                                  foregroundColor: isDark ? primaryAccent : const Color(0xFF2563EB),
+                                  foregroundColor: isDark ? primaryAccent : AppColors.info,
                                   elevation: 0,
                                   visualDensity: VisualDensity.compact,
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -2959,8 +3107,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                     primaryAccent: primaryAccent,
                                   );
                                 },
-                                icon: Icon(Icons.search, size: 15, color: isDark ? primaryAccent : const Color(0xFF2563EB)),
-                                label: Text('+ Thêm nguyên liệu', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: isDark ? primaryAccent : const Color(0xFF2563EB))),
+                                icon: Icon(Icons.search, size: 15, color: isDark ? primaryAccent : AppColors.info),
+                                label: Text('+ Thêm nguyên liệu', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: isDark ? primaryAccent : AppColors.info)),
                               ),
                             ],
                           ),
@@ -2977,17 +3125,17 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                     child: TextField(
                                       controller: ing['name'],
                                       onChanged: (_) => setModalState(() => autoCalcMacros()),
-                                      style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13.5, fontWeight: FontWeight.w600),
-                                      cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                                      style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13.5, fontWeight: FontWeight.w600),
+                                      cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                                       decoration: InputDecoration(
                                         hintText: 'Tên nguyên liệu...',
-                                        hintStyle: TextStyle(color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8), fontSize: 13),
+                                        hintStyle: TextStyle(color: isDark ? AppColors.textMuted : AppColorsDark.textMuted, fontSize: 13),
                                         isDense: true,
                                         filled: true,
-                                        fillColor: isDark ? const Color(0xFF202623) : const Color(0xFFF8FAFC),
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                                        fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceTinted,
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                                       ),
                                     ),
                                   ),
@@ -2997,17 +3145,17 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                     child: TextField(
                                       controller: ing['amount'],
                                       onChanged: (_) => setModalState(() => autoCalcMacros()),
-                                      style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13.5, fontWeight: FontWeight.w600),
-                                      cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                                      style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13.5, fontWeight: FontWeight.w600),
+                                      cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                                       decoration: InputDecoration(
                                         hintText: '200g',
-                                        hintStyle: TextStyle(color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8), fontSize: 13),
+                                        hintStyle: TextStyle(color: isDark ? AppColors.textMuted : AppColorsDark.textMuted, fontSize: 13),
                                         isDense: true,
                                         filled: true,
-                                        fillColor: isDark ? const Color(0xFF202623) : const Color(0xFFF8FAFC),
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                                        fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceTinted,
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                                       ),
                                     ),
                                   ),
@@ -3042,7 +3190,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 12.5,
-                                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                    color: isDark ? Colors.white : AppColorsDark.background,
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -3051,14 +3199,14 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: (isDark ? primaryAccent : const Color(0xFF16A34A)).withValues(alpha: 0.15),
+                                  color: (isDark ? primaryAccent : AppColors.success).withValues(alpha: 0.15),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
                                   '✨ Tự động tính',
                                   style: TextStyle(
                                     fontSize: 10,
-                                    color: isDark ? primaryAccent : const Color(0xFF16A34A),
+                                    color: isDark ? primaryAccent : AppColors.success,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -3088,7 +3236,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 13,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  color: isDark ? Colors.white : AppColorsDark.background,
                                 ),
                               ),
                               TextButton.icon(
@@ -3098,8 +3246,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                     stepCtrls.add({'step': TextEditingController(), 'time': TextEditingController(text: '5')});
                                   });
                                 },
-                                icon: Icon(Icons.add, size: 16, color: isDark ? primaryAccent : const Color(0xFF2563EB)),
-                                label: Text('Thêm bước', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: isDark ? primaryAccent : const Color(0xFF2563EB))),
+                                icon: Icon(Icons.add, size: 16, color: isDark ? primaryAccent : AppColors.info),
+                                label: Text('Thêm bước', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: isDark ? primaryAccent : AppColors.info)),
                               ),
                             ],
                           ),
@@ -3111,9 +3259,9 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                               child: Container(
                                 padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
-                                  color: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
+                                  color: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
                                   borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                                  border: Border.all(color: isDark ? Colors.white12 : AppColors.outline),
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -3121,10 +3269,10 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                     Row(
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
-                                        Text('Bước ${idx + 1}:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: isDark ? Colors.white : const Color(0xFF0F172A))),
+                                        Text('Bước ${idx + 1}:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: isDark ? Colors.white : AppColorsDark.background)),
                                         Row(
                                           children: [
-                                            Icon(Icons.timer_outlined, size: 15, color: isDark ? primaryAccent : const Color(0xFF2563EB)),
+                                            Icon(Icons.timer_outlined, size: 15, color: isDark ? primaryAccent : AppColors.info),
                                             const SizedBox(width: 4),
                                             SizedBox(
                                               width: 54,
@@ -3133,18 +3281,18 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                                 controller: st['time'],
                                                 keyboardType: TextInputType.number,
                                                 textAlign: TextAlign.center,
-                                                style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13, fontWeight: FontWeight.bold),
-                                                cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                                                style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13, fontWeight: FontWeight.bold),
+                                                cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                                                 decoration: InputDecoration(
                                                   isDense: true,
                                                   contentPadding: const EdgeInsets.all(4),
                                                   suffixText: 'p',
-                                                  suffixStyle: TextStyle(color: isDark ? Colors.white70 : const Color(0xFF0F172A), fontWeight: FontWeight.bold),
-                                                  fillColor: isDark ? const Color(0xFF202623) : Colors.white,
+                                                  suffixStyle: TextStyle(color: isDark ? Colors.white70 : AppColorsDark.background, fontWeight: FontWeight.bold),
+                                                  fillColor: isDark ? AppColorsDark.surfaceVariant : Colors.white,
                                                   filled: true,
-                                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                                                 ),
                                               ),
                                             ),
@@ -3162,17 +3310,17 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                     TextField(
                                       controller: st['step'],
                                       maxLines: 2,
-                                      style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13.5, height: 1.35, fontWeight: FontWeight.w500),
-                                      cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                                      style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13.5, height: 1.35, fontWeight: FontWeight.w500),
+                                      cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                                       decoration: InputDecoration(
                                         hintText: 'Nội dung hướng dẫn thực hiện bước này...',
-                                        hintStyle: TextStyle(color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8), fontSize: 13),
+                                        hintStyle: TextStyle(color: isDark ? AppColors.textMuted : AppColorsDark.textMuted, fontSize: 13),
                                         isDense: true,
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                                         filled: true,
-                                        fillColor: isDark ? const Color(0xFF202623) : Colors.white,
+                                        fillColor: isDark ? AppColorsDark.surfaceVariant : Colors.white,
                                       ),
                                     ),
                                   ],
@@ -3188,24 +3336,24 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              color: isDark ? Colors.white : AppColorsDark.background,
                             ),
                           ),
                           const SizedBox(height: 6),
                           TextField(
                             controller: tipsCtrl,
                             maxLines: 2,
-                            style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13.5, height: 1.35, fontWeight: FontWeight.w500),
-                            cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                            style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13.5, height: 1.35, fontWeight: FontWeight.w500),
+                            cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                             decoration: InputDecoration(
                               hintText: 'VD: Bí quyết ướp thịt, mẹo canh lửa, lưu ý bảo quản...',
-                              hintStyle: TextStyle(color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8), fontSize: 13),
+                              hintStyle: TextStyle(color: isDark ? AppColors.textMuted : AppColorsDark.textMuted, fontSize: 13),
                               isDense: true,
                               filled: true,
-                              fillColor: isDark ? const Color(0xFF202623) : const Color(0xFFF8FAFC),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                              fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceTinted,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                             ),
                           ),
                           const SizedBox(height: 20),
@@ -3265,8 +3413,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                   'location': 'EatGym Kitchen • Bếp Của Tôi',
                                   'postedTime': isEditing ? (initialData!['postedTime'] ?? 'Vừa sửa') : 'Vừa xong',
                                   'isMine': true,
-                                  'baseLikes': isEditing ? (initialData!['baseLikes'] ?? 1) : 1,
-                                  'commentsCount': isEditing ? (initialData!['commentsCount'] ?? 0) : 0,
+                                  'baseLikes': isEditing ? ((initialData!['baseLikes'] as num?)?.toInt() ?? 0) : 0,
+                                  'commentsCount': isEditing ? ((initialData!['commentsCount'] as num?)?.toInt() ?? 0) : 0,
                                   'ingredients': ingList,
                                   'steps': stepsList,
                                   'tips': tipsCtrl.text.trim(),
@@ -3288,14 +3436,16 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 _saveState();
                                 ApiService.saveCommunityPost(newPostMap);
 
-                                Navigator.pop(ctx);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(isEditing ? '✨ Đã cập nhật công thức thành công!' : '🎉 Đã đăng công thức lên EatGym Kitchen thành công!'),
-                                    backgroundColor: isDark ? primaryAccent : AppColors.primary,
-                                    behavior: SnackBarBehavior.floating,
-                                  ),
-                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(isEditing ? '✨ Đã cập nhật công thức thành công!' : '🎉 Đã đăng công thức lên EatGym Kitchen thành công!'),
+                                      backgroundColor: isDark ? primaryAccent : AppColors.primary,
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                }
                               },
                               icon: Icon(isEditing ? Icons.save : Icons.rocket_launch),
                               label: Text(
@@ -3326,23 +3476,23 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A)),
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isDark ? AppColorsDark.onSurface : AppColorsDark.background),
         ),
         const SizedBox(height: 4),
         TextField(
           controller: ctrl,
           keyboardType: TextInputType.number,
           textAlign: TextAlign.center,
-          style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13, fontWeight: FontWeight.w700),
-          cursorColor: isDark ? (primaryAccent ?? Colors.white) : const Color(0xFF0F172A),
+          style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13, fontWeight: FontWeight.w700),
+          cursorColor: isDark ? (primaryAccent ?? Colors.white) : AppColorsDark.background,
           decoration: InputDecoration(
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
             filled: true,
-            fillColor: isDark ? const Color(0xFF202623) : const Color(0xFFF1F5F9),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFCBD5E1))),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? (primaryAccent ?? Colors.white) : const Color(0xFF0F172A), width: 1.5)),
+            fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? Colors.white12 : AppColorsDark.onSurfaceVariant)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: isDark ? (primaryAccent ?? Colors.white) : AppColorsDark.background, width: 1.5)),
           ),
         ),
       ],
@@ -3372,12 +3522,12 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
                 color: isSelected
-                    ? (isDark ? primaryAccent : AppColors.darkNavy)
-                    : (isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerLow),
+                    ? primaryAccent
+                    : (isDark ? AppColorsDark.surface : AppColors.surfaceContainerLow),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
                   color: isSelected
-                      ? (isDark ? primaryAccent : AppColors.darkNavy)
+                      ? primaryAccent
                       : (isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outlineVariant.withValues(alpha: 0.6)),
                 ),
               ),
@@ -3392,8 +3542,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                       fontSize: 12.5,
                       fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
                       color: isSelected
-                          ? (isDark ? Colors.black : Colors.white)
-                          : (isDark ? const Color(0xFFE1E3E1) : AppColors.onSurface),
+                          ? SettingsService.instance.currentOnColor
+                          : (isDark ? AppColorsDark.onSurface : AppColors.onSurface),
                     ),
                   ),
                 ],
@@ -3410,7 +3560,8 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     final id = post['id'] as String;
     final isLiked = _likedRecipeIds.contains(id);
     final isSaved = _savedRecipeIds.contains(id);
-    final totalLikes = (post['baseLikes'] as int) + (isLiked ? 1 : 0);
+    final isUserOrCommunityPost = post['isMine'] == true || id.startsWith('user_recipe_');
+    final totalLikes = ((post['baseLikes'] as num?)?.toInt() ?? 0) + (isLiked ? 1 : 0);
     final safetyRes = DietarySafetyService.checkTextSafety(
       title: (post['title'] ?? '').toString(),
       ingredients: post['ingredients'] is List ? (post['ingredients'] as List) : null,
@@ -3420,12 +3571,24 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
     );
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : Colors.white,
-        border: isDark ? Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06))) : null,
+        color: isDark ? AppColorsDark.surface : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isDark ? Colors.white.withValues(alpha: 0.06) : AppColors.outline,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
-      child: Column(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 1. Post Header: Avatar, Username, Badge, 3-dots
@@ -3450,7 +3613,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                         CircleAvatar(
                           radius: 18,
                           backgroundImage: NetworkImage(post['authorAvatar'] ?? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'),
-                          backgroundColor: isDark ? const Color(0xFF26322C) : Colors.grey[200],
+                          backgroundColor: isDark ? AppColorsDark.surfaceVariant : Colors.grey[200],
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -3464,7 +3627,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 13,
-                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                      color: isDark ? Colors.white : AppColorsDark.background,
                                     ),
                                   ),
                                   const SizedBox(width: 4),
@@ -3492,7 +3655,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                                 '${post['location'] ?? "EatGym Kitchen"} • ${post['postedTime'] ?? "Vừa xong"}',
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: isDark ? const Color(0xFF94A3B8) : Colors.grey[600],
+                                  color: isDark ? AppColorsDark.textMuted : Colors.grey[600],
                                 ),
                               ),
                             ],
@@ -3526,7 +3689,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                           loadingBuilder: (ctx, child, progress) {
                             if (progress == null) return child;
                             return Container(
-                              color: isDark ? const Color(0xFF1E2420) : Colors.grey[100],
+                              color: isDark ? AppColorsDark.surface : Colors.grey[100],
                               child: Center(
                                 child: CircularProgressIndicator(color: primaryAccent, strokeWidth: 2),
                               ),
@@ -3534,14 +3697,14 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                           },
                           errorBuilder: (ctx, err, stack) {
                             return Container(
-                              color: isDark ? const Color(0xFF1E2420) : Colors.grey[200],
+                              color: isDark ? AppColorsDark.surface : Colors.grey[200],
                               alignment: Alignment.center,
                               child: Icon(Icons.restaurant, size: 64, color: isDark ? Colors.white38 : Colors.grey),
                             );
                           },
                         )
                       : Container(
-                          color: isDark ? const Color(0xFF1E2420) : Colors.grey[200],
+                          color: isDark ? AppColorsDark.surface : Colors.grey[200],
                           alignment: Alignment.center,
                           child: Icon(Icons.restaurant, size: 64, color: isDark ? Colors.white38 : Colors.grey),
                         ),
@@ -3601,7 +3764,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                       constraints: const BoxConstraints(maxWidth: 210),
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFDC2626).withValues(alpha: 0.92),
+                        color: AppColors.error.withValues(alpha: 0.92),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
@@ -3660,50 +3823,70 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
             ),
           ),
 
-          // 4. Lượt thích (Social proof)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                // Avatars xếp chồng
-                SizedBox(
-                  width: 36,
-                  height: 20,
-                  child: Stack(
-                    children: [
-                      const Positioned(
-                        left: 0,
-                        child: CircleAvatar(radius: 9, backgroundImage: NetworkImage('https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=50')),
-                      ),
-                      Positioned(
-                        left: 12,
-                        child: CircleAvatar(
-                          radius: 9,
-                          backgroundColor: isDark ? const Color(0xFF151B18) : Colors.white,
-                          child: CircleAvatar(radius: 8, backgroundImage: NetworkImage(post['authorAvatar'] ?? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=50')),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: RichText(
-                    text: TextSpan(
-                      style: AppTypography.bodySmall(color: isDark ? const Color(0xFFE1E3E1) : AppColors.onSurface),
+          // 4. Lượt thích (Chỉ hiển thị khi có lượt tim thật; không bịa tim ảo cho bài tự đăng / cộng đồng)
+          if (totalLikes > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: isUserOrCommunityPost
+                  ? Row(
                       children: [
-                        const TextSpan(text: 'Có '),
-                        const TextSpan(text: 'cminh_24', style: TextStyle(fontWeight: FontWeight.bold)),
-                        const TextSpan(text: ' và '),
-                        TextSpan(text: '$totalLikes người khác', style: const TextStyle(fontWeight: FontWeight.bold)),
-                        const TextSpan(text: ' thích'),
+                        const Icon(Icons.favorite, size: 15, color: Colors.redAccent),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            isLiked
+                                ? (totalLikes == 1
+                                    ? 'Bạn đã thích'
+                                    : 'Bạn và ${totalLikes - 1} người khác đã thích')
+                                : '$totalLikes lượt thích',
+                            style: AppTypography.bodySmall(
+                              color: isDark ? AppColorsDark.onSurface : AppColors.onSurface,
+                            ).copyWith(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        // Avatars xếp chồng cho bài công thức hệ thống
+                        SizedBox(
+                          width: 36,
+                          height: 20,
+                          child: Stack(
+                            children: [
+                              const Positioned(
+                                left: 0,
+                                child: CircleAvatar(radius: 9, backgroundImage: NetworkImage('https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=50')),
+                              ),
+                              Positioned(
+                                left: 12,
+                                child: CircleAvatar(
+                                  radius: 9,
+                                  backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
+                                  child: CircleAvatar(radius: 8, backgroundImage: NetworkImage(post['authorAvatar'] ?? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=50')),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: RichText(
+                            text: TextSpan(
+                              style: AppTypography.bodySmall(color: isDark ? AppColorsDark.onSurface : AppColors.onSurface),
+                              children: [
+                                const TextSpan(text: 'Có '),
+                                const TextSpan(text: 'cminh_24', style: TextStyle(fontWeight: FontWeight.bold)),
+                                const TextSpan(text: ' và '),
+                                TextSpan(text: '$totalLikes người khác', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                const TextSpan(text: ' thích'),
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                ),
-              ],
             ),
-          ),
 
           // 5. Tiêu đề món ăn & Chú thích (Caption)
           Padding(
@@ -3734,7 +3917,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
                   post['description'] ?? '',
                   style: TextStyle(
                     fontSize: 13,
-                    color: isDark ? const Color(0xFF94A3B8) : Colors.grey[800],
+                    color: isDark ? AppColorsDark.textMuted : Colors.grey[800],
                     height: 1.35,
                   ),
                 ),
@@ -3765,6 +3948,7 @@ class RecipeSearchScreenState extends State<RecipeSearchScreen> {
 
           const Divider(height: 20, thickness: 0.5, color: Colors.transparent),
         ],
+      ),
       ),
     );
   }

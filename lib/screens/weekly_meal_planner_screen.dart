@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
 import '../services/carb_cycling_service.dart';
-import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
+import '../widgets/app_skeleton.dart';
 
 class WeeklyMealPlannerScreen extends StatefulWidget {
   final double? initialTdee;
@@ -84,7 +85,7 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -120,7 +121,7 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
                 _buildWorkoutOptionTile(
                   title: '🔥 Tập Nặng (Chân / Lưng)',
                   subtitle: 'Tăng tinh bột (High Carb • 50% Calo) nạp đầy glycogen',
-                  badgeColor: const Color(0xFFEF4444),
+                  badgeColor: AppColors.macroProtein,
                   isSelected: day.dayType == CarbDayType.heavy,
                   onTap: () {
                     Navigator.pop(ctx);
@@ -133,7 +134,7 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
                 _buildWorkoutOptionTile(
                   title: '⚡ Tập Nhẹ / Vừa (Ngực / Tay / Vai / Cardio)',
                   subtitle: 'Giữ mức vừa phải (Moderate Carb • 35% Calo) cân bằng năng lượng',
-                  badgeColor: const Color(0xFFF59E0B),
+                  badgeColor: AppColors.macroFat,
                   isSelected: day.dayType == CarbDayType.light,
                   onTap: () {
                     Navigator.pop(ctx);
@@ -146,7 +147,7 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
                 _buildWorkoutOptionTile(
                   title: '🌿 Nghỉ Ngơi (Hồi Phục / Nghỉ)',
                   subtitle: 'Hạ thấp Carb (Low Carb • 20% Calo) kích hoạt đốt mỡ tự nhiên',
-                  badgeColor: const Color(0xFF10B981),
+                  badgeColor: AppColors.success,
                   isSelected: day.dayType == CarbDayType.rest,
                   onTap: () {
                     Navigator.pop(ctx);
@@ -179,7 +180,7 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
         decoration: BoxDecoration(
           color: isSelected
               ? badgeColor.withValues(alpha: 0.12)
-              : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC)),
+              : (isDark ? AppColorsDark.background : AppColors.surfaceTinted),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isSelected ? badgeColor : (isDark ? Colors.white12 : Colors.black12),
@@ -286,7 +287,7 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('🎉 Đã áp dụng thực đơn tuần Carb Cycling vào Lịch Ăn thành công!'),
-          backgroundColor: Color(0xFF00C853),
+          backgroundColor: AppColors.success,
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: 3),
         ),
@@ -295,7 +296,14 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Lỗi áp dụng thực đơn: $e')),
+          SnackBar(
+            content: Text(
+              ApiService.friendlyError(
+                e,
+                fallback: 'Không thể áp dụng thực đơn. Vui lòng thử lại.',
+              ),
+            ),
+          ),
         );
       }
     } finally {
@@ -305,32 +313,25 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryColor = SettingsService.instance.currentColor;
-    final onPrimaryColor = primaryColor.computeLuminance() > 0.4 ? Colors.black : Colors.white;
-    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF6FAFF);
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final borderColor = isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outline;
-    final textColor = isDark ? Colors.white : AppColors.onSurface;
-    final subTextColor = isDark ? const Color(0xFF94A3B8) : AppColors.textMuted;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryColor = scheme.primary;
+    final onPrimaryColor = scheme.onPrimary;
+    final bgColor = theme.scaffoldBackgroundColor;
+    final cardColor = scheme.surface;
+    final borderColor = scheme.outline;
+    final textColor = scheme.onSurface;
+    final subTextColor = scheme.onSurfaceVariant;
 
     final selectedDay = _weeklyPlan.isNotEmpty ? _weeklyPlan[_selectedDayIndex] : null;
 
     return Scaffold(
-      backgroundColor: bgColor,
       appBar: AppBar(
-        title: Text(
-          'Thực Đơn Tuần Carb Cycling',
-          style: GoogleFonts.inter(
-            fontWeight: FontWeight.w700,
-            fontSize: 17,
-            color: textColor,
-          ),
-        ),
+        title: const Text('Thực Đơn Tuần Carb Cycling'),
         backgroundColor: bgColor,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
         leading: IconButton(
+          tooltip: 'Quay lại',
           icon: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: textColor),
           onPressed: () => Navigator.pop(context),
         ),
@@ -342,12 +343,22 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
           ),
         ],
       ),
-      body: _loading
-          ? Center(child: CircularProgressIndicator(color: primaryColor))
-          : SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-              child: Column(
+      body: SafeArea(
+        child: _loading
+            ? const AppCardSkeletonList(itemCount: 3, showHeaderBanner: true)
+            : RefreshIndicator(
+                onRefresh: _initData,
+                color: primaryColor,
+                child: AppEntrance(
+                  child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 1. BANNER GIẢI THÍCH NGUYÊN LÝ CARB CYCLING
@@ -379,6 +390,9 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
                 ],
               ),
             ),
+            ),
+          ),
+        ),
       bottomSheet: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
@@ -473,21 +487,21 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
           _buildBannerBullet(
             badge: '🔥 Ngày tập nặng (Chân/Lưng)',
             content: 'Tự động TĂNG tinh bột (High Carb) nạp đầy glycogen cơ bắp, hỗ trợ đẩy tạ nặng & phục hồi tối đa.',
-            badgeColor: const Color(0xFFEF4444),
+            badgeColor: AppColors.macroProtein,
             isDark: isDark,
           ),
           const SizedBox(height: 6),
           _buildBannerBullet(
             badge: '⚡ Ngày tập nhẹ (Ngực/Tay/Cardio)',
             content: 'Giữ mức tinh bột VỪA PHẢI (Moderate Carb) cân bằng năng lượng và duy trì sự săn chắc.',
-            badgeColor: const Color(0xFFF59E0B),
+            badgeColor: AppColors.macroFat,
             isDark: isDark,
           ),
           const SizedBox(height: 6),
           _buildBannerBullet(
             badge: '🌿 Ngày nghỉ ngơi (Hồi phục)',
             content: 'HẠ THẤP tinh bột (Low Carb), tăng chất béo tốt để kích hoạt đốt mỡ tự nhiên và tăng độ nhạy insulin.',
-            badgeColor: const Color(0xFF10B981),
+            badgeColor: AppColors.success,
             isDark: isDark,
           ),
         ],
@@ -883,7 +897,7 @@ class _WeeklyMealPlannerScreenState extends State<WeeklyMealPlannerScreen> {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                    color: isDark ? AppColorsDark.background : AppColors.surfaceTinted,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: borderColor),
                   ),

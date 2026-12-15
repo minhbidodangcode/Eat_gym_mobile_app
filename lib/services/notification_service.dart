@@ -1,9 +1,11 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+import '../screens/cooking_timer_screen.dart';
+import 'cooking_session_manager.dart';
 
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
@@ -30,7 +32,24 @@ class NotificationService {
     const settings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
     );
-    await _localNotificationsPlugin.initialize(settings);
+    await _localNotificationsPlugin.initialize(
+      settings,
+      onDidReceiveNotificationResponse: (NotificationResponse response) {
+        final payload = response.payload ?? '';
+        if (payload.startsWith('cooking_alarm:')) {
+          final stepIdx = int.tryParse(payload.split(':').last) ?? 0;
+          final session = CookingSessionManager.instance;
+          final nav = CookingSessionManager.navigatorKey.currentState;
+          if (nav != null && session.hasActiveSession && !session.isCookingScreenOpen) {
+            nav.push(
+              MaterialPageRoute(
+                builder: (_) => CookingTimerScreen(initialStepIndex: stepIdx),
+              ),
+            );
+          }
+        }
+      },
+    );
     final android = _localNotificationsPlugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     await android?.requestNotificationsPermission();
     _localNotificationsReady = true;
@@ -67,6 +86,7 @@ class NotificationService {
     required int id,
     required String title,
     required String body,
+    String? payload,
   }) async {
     await _ensureLocalNotificationsReady();
     const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
@@ -84,6 +104,7 @@ class NotificationService {
       title,
       body,
       platformDetails,
+      payload: payload,
     );
   }
 

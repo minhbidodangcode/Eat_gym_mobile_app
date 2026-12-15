@@ -9,6 +9,9 @@ import '../models/badges_and_report_model.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
+import '../widgets/app_skeleton.dart';
+import '../widgets/app_state_view.dart';
 import 'recipe_search_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -23,6 +26,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   late TabController _tabController;
   Map<String, dynamic>? _userProfile;
   bool _isLoading = true;
+  String? _errorMessage;
 
   // Trạng thái Theo dõi (đối với trang cá nhân của người khác)
   bool _isFollowing = false;
@@ -33,6 +37,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   String _customName = '';
   String _customUsername = '';
   String _customGoal = '';
+  double? _syncedWeightKg;
+  double? _syncedHeightCm;
 
   List<Map<String, dynamic>> _userPosts = [];
   List<Map<String, dynamic>> _savedPosts = [];
@@ -129,7 +135,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       _customLink = prefs.getString('user_profile_link') ?? '';
       _customName = prefs.getString('user_full_name') ?? '';
       _customUsername = prefs.getString('user_custom_username') ?? '';
-      _customGoal = prefs.getString('user_custom_goal') ?? '';
+      final syncedGoal = prefs.getString('fitness_goal') ?? '';
+      _customGoal = syncedGoal.isNotEmpty ? syncedGoal : (prefs.getString('user_custom_goal') ?? '');
+      final bodyWeightKg = prefs.getDouble('body_weight_kg');
+      _syncedWeightKg = (bodyWeightKg != null && bodyWeightKg > 0) ? bodyWeightKg : null;
+      final bodyHeightCm = prefs.getDouble('body_height_cm');
+      _syncedHeightCm = (bodyHeightCm != null && bodyHeightCm > 0) ? bodyHeightCm : null;
 
       // 1. Lấy thông tin user profile
       final profile = await ApiService.getLocalProfile();
@@ -175,12 +186,62 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           _userPosts = [];
         }
 
+        // Gộp thêm các bài đăng của chính mình từ Feed (FoodBlog / backend) nếu chưa có trong _userPosts
+        final myNameLower = (_customName.isNotEmpty ? _customName : (profile?['fullName'] ?? '')).toString().trim().toLowerCase();
+        final myEmailName = currentEmail.contains('@') ? currentEmail.split('@').first : '';
+        final existingPostIds = _userPosts.map((p) => p['id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
+        for (final p in allFeedPosts) {
+          final pId = p['id']?.toString() ?? '';
+          if (pId.isNotEmpty && existingPostIds.contains(pId)) continue;
+          final aUid = (p['authorUserId'] ?? '').toString();
+          final aEmail = (p['authorEmail'] ?? '').toString().toLowerCase();
+          final aName = (p['authorName'] ?? '').toString().trim().toLowerCase();
+          final isMineById = aUid.isNotEmpty && aUid == accountSuffix;
+          final isMineByEmail = aEmail.isNotEmpty && currentEmail.isNotEmpty && aEmail == currentEmail;
+          final isMineByName = (myNameLower.isNotEmpty && aName == myNameLower) ||
+              (myEmailName.isNotEmpty && aName == myEmailName);
+          if (isMineById || isMineByEmail || isMineByName) {
+            _userPosts.add(Map<String, dynamic>.from(p));
+            if (pId.isNotEmpty) existingPostIds.add(pId);
+          }
+        }
+
         if (allFeedPosts.isEmpty) {
           allFeedPosts = List<Map<String, dynamic>>.from(_userPosts);
         }
 
-        _savedPosts = allFeedPosts.where((p) => _savedRecipeIds.contains(p['id'])).toList();
-        _likedPosts = allFeedPosts.where((p) => _likedRecipeIds.contains(p['id'])).toList();
+        final Map<String, Map<String, dynamic>> feedById = {
+          for (final p in allFeedPosts)
+            if (p['id'] != null) p['id'].toString(): p,
+        };
+
+        void mergeCachedList(String? jsonStr) {
+          if (jsonStr == null || jsonStr.isEmpty) return;
+          try {
+            final List<dynamic> decoded = jsonDecode(jsonStr);
+            for (final item in decoded) {
+              if (item is Map) {
+                final m = Map<String, dynamic>.from(item);
+                final id = m['id']?.toString();
+                if (id != null && id.isNotEmpty && !feedById.containsKey(id)) {
+                  feedById[id] = m;
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        mergeCachedList(prefs.getString('eatgym_saved_recipes_data_$accountSuffix'));
+        mergeCachedList(prefs.getString('eatgym_liked_recipes_data_$accountSuffix'));
+
+        _savedPosts = _savedRecipeIds
+            .map((id) => feedById[id])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        _likedPosts = _likedRecipeIds
+            .map((id) => feedById[id])
+            .whereType<Map<String, dynamic>>()
+            .toList();
       } else {
         // TRANG CÁ NHÂN CỦA NGƯỜI KHÁC / ĐẦU BẾP
         final authorName = widget.authorData!['authorName']?.toString() ?? 'chef_vietanh_eatclean';
@@ -215,7 +276,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           _likedPosts = List<Map<String, dynamic>>.from(_userPosts);
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (_userProfile == null && _userPosts.isEmpty) {
+        _errorMessage =
+            'Không thể tải hồ sơ cá nhân. Vui lòng kiểm tra kết nối mạng và thử lại.';
+      }
+    }
 
     if (mounted) {
       setState(() => _isLoading = false);
@@ -257,7 +323,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : AppColors.surface,
+      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => DraggableScrollableSheet(
         initialChildSize: 0.8,
@@ -295,7 +361,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
-                  color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                  color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                 ),
               ),
               const SizedBox(height: 8),
@@ -306,7 +372,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
               const SizedBox(height: 12),
               Text(
                 post['description'] ?? post['tips'] ?? 'Công thức nấu ăn chuẩn Eat Clean cho Gymer.',
-                style: TextStyle(fontSize: 14, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF334155)),
+                style: TextStyle(fontSize: 14, color: isDark ? AppColorsDark.textMuted : AppColorsDark.outline),
               ),
               if (ingredients.isNotEmpty) ...[
                 const SizedBox(height: 16),
@@ -315,7 +381,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 15,
-                    color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                    color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -328,8 +394,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                       children: [
                         Icon(Icons.check_circle_outline, size: 16, color: isDark ? primaryAccent : AppColors.primary),
                         const SizedBox(width: 8),
-                        Expanded(child: Text(name.toString(), style: TextStyle(color: isDark ? const Color(0xFFE1E3E1) : null))),
-                        Text(amount.toString(), style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? const Color(0xFFE1E3E1) : null)),
+                        Expanded(child: Text(name.toString(), style: TextStyle(color: isDark ? AppColorsDark.onSurface : null))),
+                        Text(amount.toString(), style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? AppColorsDark.onSurface : null)),
                       ],
                     ),
                   );
@@ -342,7 +408,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 15,
-                    color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                    color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -357,7 +423,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             child: Text('${e.key + 1}', style: TextStyle(fontSize: 11, color: isDark ? Colors.black : Colors.white, fontWeight: FontWeight.bold)),
                           ),
                           const SizedBox(width: 8),
-                          Expanded(child: Text(e.value['step']?.toString() ?? '', style: TextStyle(color: isDark ? const Color(0xFFE1E3E1) : null))),
+                          Expanded(child: Text(e.value['step']?.toString() ?? '', style: TextStyle(color: isDark ? AppColorsDark.onSurface : null))),
                         ],
                       ),
                     )),
@@ -375,7 +441,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : AppColors.surface,
+      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => SafeArea(
         child: Column(
@@ -392,7 +458,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             ),
             ListTile(
               leading: Icon(Icons.visibility_outlined, color: isDark ? Colors.white : null),
-              title: Text('Xem chi tiết công thức', style: TextStyle(color: isDark ? const Color(0xFFE1E3E1) : null)),
+              title: Text('Xem chi tiết công thức', style: TextStyle(color: isDark ? AppColorsDark.onSurface : null)),
               onTap: () {
                 Navigator.pop(ctx);
                 _onOpenRecipeDetails(post);
@@ -486,22 +552,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     final currentLink = _customLink.isNotEmpty
         ? _customLink
         : (profile?['website']?.toString() ?? '');
-    final currentGoal = _customGoal.isNotEmpty
-        ? _customGoal
-        : (profile?['fitnessGoal']?.toString() ?? 'Tăng cơ giảm mỡ');
 
     final nameController = TextEditingController(text: currentFullName);
     final usernameController = TextEditingController(text: currentUsername);
     final bioController = TextEditingController(text: currentBio);
     final linkController = TextEditingController(text: currentLink);
-    String selectedGoal = currentGoal;
-
-    final goals = [
-      'Tăng cơ giảm mỡ',
-      'Giảm cân giữ cơ',
-      'Tăng cân tăng cơ',
-      'Duy trì vóc dáng & Sức khỏe',
-    ];
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryAccent = SettingsService.instance.currentColor;
@@ -509,7 +564,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF191C1B) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (bCtx) => StatefulBuilder(
         builder: (context, setModalState) => Padding(
@@ -520,7 +575,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             height: MediaQuery.of(context).size.height * 0.88,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF191C1B) : Colors.white,
+              color: isDark ? AppColorsDark.surface : Colors.white,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
             ),
             child: Column(
@@ -532,7 +587,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                     width: 38,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: isDark ? Colors.white.withValues(alpha: 0.15) : const Color(0xFFCBD5E1),
+                      color: isDark ? Colors.white.withValues(alpha: 0.15) : AppColorsDark.onSurfaceVariant,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -552,7 +607,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                         'Hủy',
                         style: TextStyle(
                           fontSize: 15,
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                          color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -562,7 +617,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                       style: GoogleFonts.inter(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
-                        color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                        color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                       ),
                     ),
                     TextButton(
@@ -577,7 +632,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                         await prefs.setString('user_custom_username', newUsername);
                         await prefs.setString('user_bio', newBio);
                         await prefs.setString('user_profile_link', newLink);
-                        await prefs.setString('user_custom_goal', selectedGoal);
 
                         // Đồng bộ hồ sơ người dùng
                         final updatedProfile = Map<String, dynamic>.from(_userProfile ?? {});
@@ -586,7 +640,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                         updatedProfile['bio'] = newBio;
                         updatedProfile['description'] = newBio;
                         updatedProfile['website'] = newLink;
-                        updatedProfile['fitnessGoal'] = selectedGoal;
                         await ApiService.saveLocalProfile(updatedProfile);
 
                         if (mounted) {
@@ -595,18 +648,18 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             _customUsername = newUsername;
                             _customBio = newBio;
                             _customLink = newLink;
-                            _customGoal = selectedGoal;
                             _userProfile = updatedProfile;
                           });
                           FocusManager.instance.primaryFocus?.unfocus();
-                          Navigator.pop(bCtx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('✨ Đã cập nhật thông tin trang cá nhân thành công!'),
-                              backgroundColor: Color(0xFF0F172A),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
+                          if (bCtx.mounted) Navigator.pop(bCtx);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('✨ Đã cập nhật thông tin trang cá nhân thành công!'),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
                         }
                       },
                       child: Text(
@@ -614,14 +667,14 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
-                          color: isDark ? primaryAccent : const Color(0xFF2563EB),
+                          color: isDark ? primaryAccent : AppColors.info,
                         ),
                       ),
                     ),
                   ],
                 ),
 
-                Divider(height: 16, color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0)),
+                Divider(height: 16, color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outline),
 
                 // Form chỉnh sửa cuộn được
                 Expanded(
@@ -659,7 +712,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                   padding: const EdgeInsets.all(2),
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: isDark ? const Color(0xFF191C1B) : Colors.white,
+                                    color: isDark ? AppColorsDark.surface : Colors.white,
                                   ),
                                   child: ClipOval(
                                     child: _buildAvatarImageWidget(
@@ -697,7 +750,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                 child: Text(
                                   'Đổi ảnh đại diện',
                                   style: TextStyle(
-                                    color: isDark ? primaryAccent : const Color(0xFF2563EB),
+                                    color: isDark ? primaryAccent : AppColors.info,
                                     fontWeight: FontWeight.w700,
                                     fontSize: 13.5,
                                   ),
@@ -715,23 +768,23 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
-                            color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                            color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                           ),
                         ),
                         const SizedBox(height: 6),
                         TextField(
                           controller: nameController,
-                          style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 14, fontWeight: FontWeight.w600),
-                          cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                          style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 14, fontWeight: FontWeight.w600),
+                          cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                           decoration: InputDecoration(
                             hintText: 'Nhập họ và tên...',
                             hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
                             isDense: true,
                             filled: true,
-                            fillColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                            fillColor: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -742,25 +795,25 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
-                            color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                            color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                           ),
                         ),
                         const SizedBox(height: 6),
                         TextField(
                           controller: usernameController,
-                          style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 14, fontWeight: FontWeight.w600),
-                          cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                          style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 14, fontWeight: FontWeight.w600),
+                          cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                           decoration: InputDecoration(
                             prefixText: '@ ',
-                            prefixStyle: TextStyle(color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF334155), fontWeight: FontWeight.bold, fontSize: 14),
+                            prefixStyle: TextStyle(color: isDark ? AppColorsDark.textMuted : AppColorsDark.outline, fontWeight: FontWeight.bold, fontSize: 14),
                             hintText: 'username',
                             hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
                             isDense: true,
                             filled: true,
-                            fillColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                            fillColor: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -771,7 +824,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
-                            color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                            color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -780,17 +833,17 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           minLines: 3,
                           maxLines: 6,
                           maxLength: 500,
-                          style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13.5, height: 1.4, fontWeight: FontWeight.w500),
-                          cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                          style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13.5, height: 1.4, fontWeight: FontWeight.w500),
+                          cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                           decoration: InputDecoration(
                             hintText: 'Giới thiệu bản thân, phong cách nấu nướng Eat Clean, mục tiêu thể hình...\n• Hỗ trợ viết nhiều dòng tự do\n• Thể hiện cá tính Gymer',
                             hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                             isDense: true,
                             filled: true,
-                            fillColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
+                            fillColor: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -804,12 +857,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
-                                color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+                                color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
                               ),
                             ),
                             Text(
                               'Mỗi liên kết một dòng',
-                              style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B), fontWeight: FontWeight.w500),
+                              style: TextStyle(fontSize: 11, color: isDark ? AppColorsDark.textMuted : AppColors.textMuted, fontWeight: FontWeight.w500),
                             ),
                           ],
                         ),
@@ -818,52 +871,17 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           controller: linkController,
                           minLines: 2,
                           maxLines: 5,
-                          style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 13.5, height: 1.35, fontWeight: FontWeight.w600),
-                          cursorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                          style: TextStyle(color: isDark ? Colors.white : AppColorsDark.background, fontSize: 13.5, height: 1.35, fontWeight: FontWeight.w600),
+                          cursorColor: isDark ? primaryAccent : AppColorsDark.background,
                           decoration: InputDecoration(
                             hintText: 'Nhập các liên kết (mỗi dòng 1 link):\nfacebook.com/username\ninstagram.com/username\ntiktok.com/@username\nyoutube.com/@channel',
                             hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
                             isDense: true,
                             filled: true,
-                            fillColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0))),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : const Color(0xFF0F172A), width: 1.5)),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // Trường 5: Mục tiêu thể hình
-                        Text(
-                          'Mục tiêu thể hình:',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                            color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0)),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              value: goals.contains(selectedGoal) ? selectedGoal : goals.first,
-                              isExpanded: true,
-                              dropdownColor: isDark ? const Color(0xFF1E2420) : Colors.white,
-                              style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 14, fontWeight: FontWeight.w600),
-                              items: goals.map((g) => DropdownMenuItem(
-                                value: g,
-                                child: Text(g, style: TextStyle(color: isDark ? Colors.white : const Color(0xFF0F172A), fontSize: 14, fontWeight: FontWeight.w500)),
-                              )).toList(),
-                              onChanged: (val) {
-                                if (val != null) setModalState(() => selectedGoal = val);
-                              },
-                            ),
+                            fillColor: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline)),
+                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? primaryAccent : AppColorsDark.background, width: 1.5)),
                           ),
                         ),
                         const SizedBox(height: 24),
@@ -890,7 +908,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       return Image.network(
         imagePath,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => Container(
+        errorBuilder: (_, _, _) => Container(
           color: AppColors.surfaceContainerLow,
           child: const Icon(Icons.restaurant, color: Colors.grey, size: 28),
         ),
@@ -901,7 +919,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       return Image.file(
         file,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => Container(
+        errorBuilder: (_, _, _) => Container(
           color: AppColors.surfaceContainerLow,
           child: const Icon(Icons.restaurant, color: Colors.grey, size: 28),
         ),
@@ -916,7 +934,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   Widget _buildAvatarImageWidget(String url, {required double size, required Color primaryAccent, required bool isDark}) {
     final fallback = CircleAvatar(
       radius: size / 2,
-      backgroundColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF1F5F9),
+      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
       child: Icon(Icons.person, color: primaryAccent, size: size * 0.45),
     );
 
@@ -926,7 +944,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => fallback,
+        errorBuilder: (_, _, _) => fallback,
         loadingBuilder: (_, child, progress) => progress == null ? child : fallback,
       );
     }
@@ -937,7 +955,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => fallback,
+        errorBuilder: (_, _, _) => fallback,
       );
     }
     return fallback;
@@ -952,7 +970,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           style: GoogleFonts.inter(
             fontSize: 18,
             fontWeight: FontWeight.bold,
-            color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A),
+            color: isDark ? AppColorsDark.onSurface : AppColorsDark.background,
           ),
         ),
         const SizedBox(height: 3),
@@ -960,7 +978,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           label,
           style: TextStyle(
             fontSize: 12.5,
-            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+            color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -991,7 +1009,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -1016,7 +1034,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 style: GoogleFonts.inter(
                   fontWeight: FontWeight.bold,
                   fontSize: 15,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  color: isDark ? Colors.white : AppColorsDark.background,
                 ),
               ),
               const SizedBox(height: 4),
@@ -1026,7 +1044,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12.5,
-                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                  color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                 ),
               ),
               const SizedBox(height: 16),
@@ -1037,10 +1055,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 leading: Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: (isDark ? primaryAccent : const Color(0xFF2563EB)).withValues(alpha: 0.12),
+                    color: (isDark ? primaryAccent : AppColors.info).withValues(alpha: 0.12),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(Icons.link_rounded, color: isDark ? primaryAccent : const Color(0xFF2563EB), size: 20),
+                  child: Icon(Icons.link_rounded, color: isDark ? primaryAccent : AppColors.info, size: 20),
                 ),
                 title: Text('Sao chép liên kết', style: TextStyle(fontWeight: FontWeight.w600, color: isDark ? Colors.white : Colors.black87)),
                 subtitle: Text(recipeUrl, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.grey)),
@@ -1058,7 +1076,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             Expanded(child: Text('Đã sao chép liên kết "$title" vào bộ nhớ tạm!')),
                           ],
                         ),
-                        backgroundColor: const Color(0xFF16A34A),
+                        backgroundColor: AppColors.success,
                         behavior: SnackBarBehavior.floating,
                       ),
                     );
@@ -1134,7 +1152,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -1159,7 +1177,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 style: GoogleFonts.inter(
                   fontWeight: FontWeight.bold,
                   fontSize: 15,
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  color: isDark ? Colors.white : AppColorsDark.background,
                 ),
               ),
               const SizedBox(height: 4),
@@ -1167,7 +1185,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 '$fullName (@$username)',
                 style: TextStyle(
                   fontSize: 12.5,
-                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                  color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                 ),
               ),
               const SizedBox(height: 16),
@@ -1178,10 +1196,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 leading: Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: (isDark ? primaryAccent : const Color(0xFF2563EB)).withValues(alpha: 0.12),
+                    color: (isDark ? primaryAccent : AppColors.info).withValues(alpha: 0.12),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(Icons.link_rounded, color: isDark ? primaryAccent : const Color(0xFF2563EB), size: 20),
+                  child: Icon(Icons.link_rounded, color: isDark ? primaryAccent : AppColors.info, size: 20),
                 ),
                 title: Text('Sao chép liên kết', style: TextStyle(fontWeight: FontWeight.w600, color: isDark ? Colors.white : Colors.black87)),
                 subtitle: Text(profileUrl, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.grey)),
@@ -1199,7 +1217,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             Expanded(child: Text('Đã sao chép liên kết hồ sơ @$username vào bộ nhớ tạm!')),
                           ],
                         ),
-                        backgroundColor: const Color(0xFF16A34A),
+                        backgroundColor: AppColors.success,
                         behavior: SnackBarBehavior.floating,
                       ),
                     );
@@ -1255,7 +1273,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text('Đã sao chép nội dung chia sẻ để dán vào ứng dụng khác (Zalo, FB, Messenger)!'),
-                        backgroundColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                        backgroundColor: isDark ? primaryAccent : AppColorsDark.background,
                         behavior: SnackBarBehavior.floating,
                       ),
                     );
@@ -1327,8 +1345,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       statFollowing = chefInfo?['following'] ?? '120';
     }
 
-    final weight = (profile?['weightKg'] as num?)?.toDouble() ?? 72.0;
-    final height = (profile?['heightCm'] as num?)?.toDouble() ?? 175.0;
+    final weight = _syncedWeightKg ?? (profile?['weightKg'] as num?)?.toDouble() ?? 72.0;
+    final height = _syncedHeightCm ?? (profile?['heightCm'] as num?)?.toDouble() ?? 175.0;
     final rawGoal = _customGoal.isNotEmpty ? _customGoal : (profile?['fitnessGoal']?.toString() ?? 'cutting');
     final goalDisplay = _formatFitnessGoal(rawGoal);
 
@@ -1343,11 +1361,32 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         FocusManager.instance.primaryFocus?.unfocus();
       },
       child: Scaffold(
-        backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF6FAFF),
         appBar: null,
         body: _isLoading
-            ? Center(child: CircularProgressIndicator(color: primaryAccent))
-            : NestedScrollView(
+            ? const AppCardSkeletonList(itemCount: 3, showHeaderBanner: true)
+            : _errorMessage != null
+                ? AppErrorStateView(
+                    title: 'Không tải được hồ sơ',
+                    message: _errorMessage!,
+                    onRetry: () {
+                      setState(() {
+                        _isLoading = true;
+                        _errorMessage = null;
+                      });
+                      _loadProfileAndPosts();
+                    },
+                  )
+                : RefreshIndicator(
+                    notificationPredicate: (notification) =>
+                        notification.depth == 0 || notification.depth == 2,
+                    onRefresh: () async {
+                      await RecipeSearchScreen.recipeScreenKey.currentState?.refreshFeed();
+                      await _loadProfileAndPosts();
+                    },
+                    color: Theme.of(context).colorScheme.primary,
+                    child: AppEntrance(
+                      child: NestedScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 headerSliverBuilder: (context, innerBoxIsScrolled) {
                 return [
                   SliverToBoxAdapter(
@@ -1364,10 +1403,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                               child: Container(
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
-                                  color: isDark ? Colors.white12 : const Color(0xFFF1F5F9),
+                                  color: isDark ? Colors.white12 : AppColors.surfaceMuted,
                                   shape: BoxShape.circle,
                                 ),
-                                child: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: isDark ? Colors.white : const Color(0xFF0F172A)),
+                                child: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: isDark ? Colors.white : AppColorsDark.background),
                               ),
                             ),
                           ],
@@ -1385,12 +1424,15 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                   shape: BoxShape.circle,
                                   border: Border.all(color: primaryAccent, width: 2),
                                 ),
-                                child: ClipOval(
-                                  child: _buildAvatarImageWidget(
-                                    displayAvatar,
-                                    size: 79,
-                                    primaryAccent: primaryAccent,
-                                    isDark: isDark,
+                                child: AppHeroImage(
+                                  tag: 'profile_avatar_${_isMe ? "me" : displayUsername}',
+                                  child: ClipOval(
+                                    child: _buildAvatarImageWidget(
+                                      displayAvatar,
+                                      size: 79,
+                                      primaryAccent: primaryAccent,
+                                      isDark: isDark,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1416,7 +1458,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           // 2. PHẦN TIỂU SỬ (BIO) & MÔ TẢ (Chữ đậm, sắc nét, không bị mờ)
                           Text(
                             displayName,
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: isDark ? Colors.white : const Color(0xFF0F172A)),
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: isDark ? Colors.white : AppColorsDark.background),
                           ),
                           const SizedBox(height: 4),
 
@@ -1424,9 +1466,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
                               borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0)),
+                              border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1435,7 +1477,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                 const SizedBox(width: 4),
                                 Text(
                                   displayBadge,
-                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A)),
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: isDark ? AppColorsDark.onSurface : AppColorsDark.background),
                                 ),
                               ],
                             ),
@@ -1445,7 +1487,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             const SizedBox(height: 6),
                             Text(
                               '🎯 Mục tiêu: $goalDisplay • $weightDisplay • $heightDisplay',
-                              style: TextStyle(fontSize: 13, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF334155), fontWeight: FontWeight.w500),
+                              style: TextStyle(fontSize: 13, color: isDark ? AppColorsDark.textMuted : AppColorsDark.outline, fontWeight: FontWeight.w500),
                             ),
                           ],
 
@@ -1454,7 +1496,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           // Bio slogan / Mô tả trang cá nhân (Hỗ trợ nhiều dòng, màu đậm sắc nét)
                           Text(
                             displayBio,
-                            style: TextStyle(fontSize: 13, height: 1.45, color: isDark ? const Color(0xFFE1E3E1) : const Color(0xFF1E293B)),
+                            style: TextStyle(fontSize: 13, height: 1.45, color: isDark ? AppColorsDark.onSurface : AppColorsDark.surface),
                           ),
 
                           // Danh sách nhiều liên kết (Multiple Bio Links)
@@ -1476,11 +1518,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(Icons.add_link, size: 15, color: isDark ? primaryAccent : const Color(0xFF2563EB)),
+                                        Icon(Icons.add_link, size: 15, color: isDark ? primaryAccent : AppColors.info),
                                         const SizedBox(width: 4),
                                         Text(
                                           '+ Thêm liên kết (Bio Link)',
-                                          style: TextStyle(fontSize: 12.5, color: isDark ? primaryAccent : const Color(0xFF2563EB), fontWeight: FontWeight.w600),
+                                          style: TextStyle(fontSize: 12.5, color: isDark ? primaryAccent : AppColors.info, fontWeight: FontWeight.w600),
                                         ),
                                       ],
                                     ),
@@ -1495,7 +1537,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                   runSpacing: 6,
                                   children: rawLinks.map((link) {
                                     IconData linkIcon = Icons.link_rounded;
-                                    Color linkColor = isDark ? primaryAccent : const Color(0xFF2563EB);
+                                    Color linkColor = isDark ? primaryAccent : AppColors.info;
                                     final lower = link.toLowerCase();
                                     if (lower.contains('facebook') || lower.contains('fb.com')) {
                                       linkIcon = Icons.facebook;
@@ -1508,7 +1550,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                       linkColor = const Color(0xFFFF0000);
                                     } else if (lower.contains('tiktok')) {
                                       linkIcon = Icons.music_note_rounded;
-                                      linkColor = isDark ? const Color(0xFFE1E3E1) : const Color(0xFF0F172A);
+                                      linkColor = isDark ? AppColorsDark.onSurface : AppColorsDark.background;
                                     }
 
                                     return InkWell(
@@ -1527,7 +1569,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                                 ),
                                               ],
                                             ),
-                                            backgroundColor: const Color(0xFF0F172A),
+                                            backgroundColor: AppColorsDark.background,
                                             behavior: SnackBarBehavior.floating,
                                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                           ),
@@ -1537,9 +1579,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
                                         decoration: BoxDecoration(
-                                          color: isDark ? const Color(0xFF151B18) : const Color(0xFFF1F5F9),
+                                          color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                                           borderRadius: BorderRadius.circular(8),
-                                          border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0)),
+                                          border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.1) : AppColors.outline),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -1574,10 +1616,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                 Expanded(
                                   child: OutlinedButton(
                                     style: OutlinedButton.styleFrom(
-                                      backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                                      foregroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                                      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
+                                      foregroundColor: isDark ? Colors.white : AppColorsDark.background,
                                       side: BorderSide(
-                                        color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                                        color: isDark ? AppColorsDark.outline : AppColorsDark.onSurfaceVariant,
                                         width: 1,
                                       ),
                                       padding: const EdgeInsets.symmetric(vertical: 9.5),
@@ -1590,7 +1632,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                       style: GoogleFonts.inter(
                                         fontWeight: FontWeight.w600,
                                         fontSize: 13.5,
-                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                        color: isDark ? Colors.white : AppColorsDark.background,
                                       ),
                                     ),
                                   ),
@@ -1601,10 +1643,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                 Expanded(
                                   child: OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
-                                      backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                                      foregroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                                      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
+                                      foregroundColor: isDark ? Colors.white : AppColorsDark.background,
                                       side: BorderSide(
-                                        color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                                        color: isDark ? AppColorsDark.outline : AppColorsDark.onSurfaceVariant,
                                         width: 1,
                                       ),
                                       padding: const EdgeInsets.symmetric(vertical: 9.5),
@@ -1615,14 +1657,14 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                     icon: Icon(
                                       Icons.share_outlined,
                                       size: 16,
-                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                      color: isDark ? Colors.white : AppColorsDark.background,
                                     ),
                                     label: Text(
                                       'Chia sẻ',
                                       style: GoogleFonts.inter(
                                         fontWeight: FontWeight.w600,
                                         fontSize: 13.5,
-                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                        color: isDark ? Colors.white : AppColorsDark.background,
                                       ),
                                     ),
                                   ),
@@ -1638,14 +1680,14 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                   child: ElevatedButton(
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: _isFollowing
-                                          ? (isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC))
-                                          : (isDark ? primaryAccent : const Color(0xFF0F172A)),
+                                          ? (isDark ? AppColorsDark.surface : AppColors.surfaceTinted)
+                                          : (isDark ? primaryAccent : AppColorsDark.background),
                                       foregroundColor: _isFollowing
-                                          ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                          ? (isDark ? Colors.white : AppColorsDark.background)
                                           : (isDark ? Colors.black : Colors.white),
                                       elevation: 0,
                                       side: _isFollowing
-                                          ? BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.15) : const Color(0xFFCBD5E1))
+                                          ? BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.15) : AppColorsDark.onSurfaceVariant)
                                           : BorderSide.none,
                                       padding: const EdgeInsets.symmetric(vertical: 9.5),
                                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1657,7 +1699,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                         _isFollowing = !_isFollowing;
                                       });
                                       await prefs.setBool('follow_$authorKey', _isFollowing);
-                                      if (mounted) {
+                                      if (context.mounted) {
                                         ScaffoldMessenger.of(context).showSnackBar(
                                           SnackBar(
                                             content: Text(_isFollowing ? 'Đã theo dõi @$displayUsername' : 'Đã hủy theo dõi @$displayUsername'),
@@ -1673,7 +1715,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                         fontWeight: FontWeight.bold,
                                         fontSize: 13.5,
                                         color: _isFollowing
-                                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                            ? (isDark ? Colors.white : AppColorsDark.background)
                                             : (isDark ? Colors.black : Colors.white),
                                       ),
                                     ),
@@ -1686,20 +1728,20 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                                   flex: 1,
                                   child: OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
-                                      backgroundColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
-                                      foregroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-                                      side: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.15) : const Color(0xFFCBD5E1)),
+                                      backgroundColor: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
+                                      foregroundColor: isDark ? Colors.white : AppColorsDark.background,
+                                      side: BorderSide(color: isDark ? Colors.white.withValues(alpha: 0.15) : AppColorsDark.onSurfaceVariant),
                                       padding: const EdgeInsets.symmetric(vertical: 9.5),
                                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                     ),
                                     onPressed: () => _showShareProfileSheet(displayUsername, displayName),
-                                    icon: Icon(Icons.share_outlined, size: 16, color: isDark ? Colors.white : const Color(0xFF0F172A)),
+                                    icon: Icon(Icons.share_outlined, size: 16, color: isDark ? Colors.white : AppColorsDark.background),
                                     label: Text(
                                       'Chia sẻ',
                                       style: GoogleFonts.inter(
                                         fontWeight: FontWeight.w600,
                                         fontSize: 13.5,
-                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                        color: isDark ? Colors.white : AppColorsDark.background,
                                       ),
                                     ),
                                   ),
@@ -1719,10 +1761,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                     delegate: _InstagramTabBarDelegate(
                       TabBar(
                         controller: _tabController,
-                        indicatorColor: isDark ? primaryAccent : const Color(0xFF0F172A),
+                        indicatorColor: (isDark && primaryAccent.computeLuminance() < 0.08) ? Colors.white : primaryAccent,
                         indicatorWeight: 2,
-                        labelColor: isDark ? primaryAccent : const Color(0xFF0F172A),
-                        unselectedLabelColor: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                        labelColor: (isDark && primaryAccent.computeLuminance() < 0.08) ? Colors.white : primaryAccent,
+                        unselectedLabelColor: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                         labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                         unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
                         tabs: const [
@@ -1758,6 +1800,8 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 ],
               ),
             ),
+            ),
+          ),
       ),
     );
   }
@@ -1765,25 +1809,31 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   /// Tab 1: Grid công thức đã đăng (Chuẩn Instagram Profile)
   Widget _buildPostsGrid(List<Map<String, dynamic>> posts, {required bool isMyPostsTab, required String authorName}) {
     if (posts.isEmpty) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final accent = SettingsService.instance.currentColor;
+      final onAccent = SettingsService.instance.currentOnColor;
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32.0),
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 76,
-                height: 76,
+                width: 72,
+                height: 72,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.onSurface, width: 2),
+                  border: Border.all(color: isDark ? Colors.white70 : AppColors.onSurface, width: 2),
                 ),
-                child: const Icon(Icons.camera_alt_outlined, size: 38, color: AppColors.onSurface),
+                child: Icon(Icons.camera_alt_outlined, size: 34, color: isDark ? Colors.white70 : AppColors.onSurface),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Text(
                 _isMe ? 'Chia sẻ công thức đầu tiên' : 'Chưa có công thức đã đăng',
-                style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
               Text(
@@ -1794,12 +1844,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 style: const TextStyle(color: Colors.grey, fontSize: 13),
               ),
               if (_isMe) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    backgroundColor: accent,
+                    foregroundColor: onAccent,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                   ),
                   onPressed: _onCreateRecipe,
@@ -1924,7 +1974,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       itemBuilder: (context, idx) {
         final post = _savedPosts[idx];
         final protein = post['protein'] ?? 40;
-        final likes = post['baseLikes'] ?? post['likes'] ?? post['likesCount'] ?? 1;
+        final likes = post['baseLikes'] ?? post['likes'] ?? post['likesCount'] ?? 0;
 
         return GestureDetector(
           onTap: () => _onOpenRecipeDetails(post),
@@ -2035,7 +2085,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       itemBuilder: (context, idx) {
         final post = _likedPosts[idx];
         final protein = post['protein'] ?? 40;
-        final likes = post['baseLikes'] ?? post['likes'] ?? post['likesCount'] ?? 1;
+        final likes = post['baseLikes'] ?? post['likes'] ?? post['likesCount'] ?? 0;
 
         return GestureDetector(
           onTap: () => _onOpenRecipeDetails(post),
@@ -2112,11 +2162,11 @@ class _InstagramTabBarDelegate extends SliverPersistentHeaderDelegate {
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      color: isDark ? const Color(0xFF0B0E0D) : Colors.white,
+      color: isDark ? AppColorsDark.background : Colors.white,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Divider(height: 1, thickness: 0.5, color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0)),
+          Divider(height: 1, thickness: 0.5, color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outline),
           tabBar,
         ],
       ),

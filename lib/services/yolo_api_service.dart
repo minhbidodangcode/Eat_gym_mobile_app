@@ -28,10 +28,10 @@ class YoloApiService {
       if (response.statusCode == 200) {
         return json.decode(response.body);
       } else {
-        throw Exception('Lỗi nhận diện: ${response.statusCode} - ${response.body}');
+        throw Exception('Không thể nhận diện món ăn từ ảnh này. Vui lòng thử lại.');
       }
     } catch (e) {
-      throw Exception('Không thể kết nối tới AI Service: $e');
+      throw Exception('Không thể kết nối tới máy chủ AI. Vui lòng kiểm tra mạng.');
     }
   }
 }

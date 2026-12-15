@@ -216,6 +216,106 @@ TUYỆT ĐỐI KHÔNG xuất văn bản giải thích thừa, chỉ xuất chu�
     }
   }
 
+  /// Đọc hóa đơn siêu thị hoặc danh sách mua hàng viết tay/chụp màn hình -> trích xuất thực phẩm để thêm vào Tủ lạnh
+  Future<List<Map<String, dynamic>>> recognizeReceiptOrShoppingList(File image) async {
+    final allKeys = await getAllApiKeys();
+    if (allKeys.isEmpty) {
+      throw Exception('Vui lòng cấu hình Gemini API Key để quét hóa đơn.');
+    }
+
+    final bytes = await image.readAsBytes();
+    final base64Image = base64Encode(bytes);
+    final pathLower = image.path.toLowerCase();
+    final mimeType = pathLower.endsWith('.png')
+        ? 'image/png'
+        : (pathLower.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+
+    const prompt = '''
+Bạn là hệ thống OCR thông minh chuyên đọc HÓA ĐƠN SIÊU THỊ hoặc DANH SÁCH MUA HÀNG (viết tay, ghi chú điện thoại, bill WinMart/Co.opmart/Bách Hóa Xanh/Go!).
+Hãy trích xuất TẤT CẢ các mặt hàng THỰC PHẨM / NGUYÊN LIỆU NẤU ĂN có trong ảnh.
+
+QUY TẮC BẮT BUỘC:
+1. BỎ QUA hoàn toàn: giá tiền, tổng hóa đơn, thuế VAT, tên siêu thị, mã vạch, ngày giờ, túi nilon, xà phòng, nước rửa chén, giấy ăn, đồ gia dụng không ăn được.
+2. Chuẩn hóa tên tiếng Việt rõ ràng (ví dụ: "UC GA FILLET CP 500G" -> "Ức gà phi lê", "TRUNG GA TA 10Q" -> "Trứng gà ta").
+3. Ước lượng số lượng phần ("quantity": số nguyên >= 1) và khối lượng mỗi phần bằng gam ("gramsPerPortion": số nguyên, ví dụ 500g -> 500, 1kg -> 1000, 1 vỉ trứng 10 quả -> quantity: 10, gramsPerPortion: 55, mặc định 150).
+4. Chỉ trả về JSON Array hợp lệ theo mẫu:
+[
+  {
+    "name": "Tên thực phẩm tiếng Việt chuẩn",
+    "quantity": 1,
+    "gramsPerPortion": 500
+  }
+]
+TUYỆT ĐỐI KHÔNG xuất văn bản giải thích thừa, chỉ xuất JSON array thuần túy.
+''';
+
+    final requestBody = jsonEncode({
+      'contents': [
+        {
+          'parts': [
+            {'text': prompt},
+            {
+              'inline_data': {
+                'mime_type': mimeType,
+                'data': base64Image,
+              }
+            }
+          ]
+        }
+      ],
+      'generationConfig': {
+        'temperature': 0.1,
+        'response_mime_type': 'application/json',
+      }
+    });
+
+    http.Response? response;
+    for (final apiKey in allKeys) {
+      for (final modelName in _preferredModels) {
+        final url = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$apiKey',
+        );
+        try {
+          final res = await http.post(
+            url,
+            headers: {'Content-Type': 'application/json'},
+            body: requestBody,
+          ).timeout(const Duration(seconds: 15));
+          if (res.statusCode == 200) {
+            response = res;
+            break;
+          }
+        } catch (_) {}
+      }
+      if (response != null && response.statusCode == 200) break;
+    }
+
+    if (response == null || response.statusCode != 200) {
+      throw Exception('Không kết nối được Gemini AI để đọc hóa đơn.');
+    }
+
+    final Map<String, dynamic> responseJson = jsonDecode(response.body);
+    final candidates = responseJson['candidates'] as List?;
+    if (candidates == null || candidates.isEmpty) return [];
+    final rawText = (candidates[0]['content']['parts'][0]['text'] as String?) ?? '';
+    final cleaned = rawText.replaceAll('```json', '').replaceAll('```', '').trim();
+    if (cleaned.isEmpty) return [];
+
+    final decoded = jsonDecode(cleaned);
+    if (decoded is! List) return [];
+
+    return decoded.whereType<Map>().map((m) {
+      final name = (m['name'] ?? '').toString().trim();
+      final qty = (m['quantity'] as num?)?.toInt().clamp(1, 999) ?? 1;
+      final gpp = (m['gramsPerPortion'] as num?)?.toInt().clamp(1, 10000) ?? 150;
+      return <String, dynamic>{
+        'name': name,
+        'quantity': qty,
+        'gramsPerPortion': gpp,
+      };
+    }).where((e) => (e['name'] as String).isNotEmpty).toList();
+  }
+
   @override
   Future<Map<String, dynamic>> recognizeCookedDish(File image) async {
     final allKeys = await getAllApiKeys();

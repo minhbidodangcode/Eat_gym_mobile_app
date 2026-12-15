@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
 import 'login_screen.dart';
@@ -218,15 +219,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 (Theme.of(context).brightness == Brightness.dark ||
                     MediaQuery.platformBrightnessOf(context) == Brightness.dark));
         final primaryColor = _settings.currentColor;
-        final highContrast = _settings.highContrastNotifier.value;
 
-        final bgColor = isDark ? const Color(0xFF0B0E0D) : AppColors.background;
-        final cardColor = isDark ? const Color(0xFF151B18) : AppColors.surface;
-        final textColor = isDark ? const Color(0xFFE1E3E1) : AppColors.onSurface;
-        final subTextColor = isDark ? const Color(0xFF94A398) : AppColors.textMuted;
-        final borderColor = highContrast
-            ? (isDark ? Colors.white.withValues(alpha: 0.4) : Colors.black.withValues(alpha: 0.35))
-            : (isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outline);
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        final bgColor = theme.scaffoldBackgroundColor;
+        final cardColor = scheme.surface;
+        final textColor = scheme.onSurface;
+        final subTextColor = scheme.onSurfaceVariant;
+        final borderColor = scheme.outline;
 
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
@@ -247,7 +247,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: Container(
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: isDark ? const Color(0xFF1E2420) : Colors.white,
+                          color: isDark ? AppColorsDark.surface : Colors.white,
                           border: Border.all(color: borderColor),
                         ),
                         child: Icon(
@@ -296,7 +296,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: isDark ? const Color(0xFF1E2420) : Colors.white,
+                        color: isDark ? AppColorsDark.surface : Colors.white,
                         border: Border.all(color: borderColor),
                       ),
                       child: Icon(
@@ -319,14 +319,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 // FEATURED SPOTLIGHT BENTO: KHO NGUYÊN LIỆU (SMART FRIDGE)
                 // Chuẩn theo settings_inventory.json Figma
                 // ---------------------------------------------------------
-                Container(
-                  margin: const EdgeInsets.only(bottom: 16),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE),
+                AppEntrance(
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: isDark ? AppColorsDark.surface : const Color(0xFFECF5FE),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                      color: isDark ? AppColorsDark.outline : AppColors.outline,
                       width: 1,
                     ),
                   ),
@@ -336,46 +337,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: [
-                              Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFF000000),
-                                  borderRadius: BorderRadius.circular(10),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: primaryColor,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(Icons.kitchen_rounded, color: _settings.currentOnColor, size: 20),
                                 ),
-                                child: const Icon(Icons.kitchen_rounded, color: Colors.white, size: 20),
-                              ),
-                              const SizedBox(width: 10),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'KHO NGUYÊN LIỆU THÔNG MINH',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.8,
-                                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
-                                    ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'KHO NGUYÊN LIỆU THÔNG MINH',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.8,
+                                          color: isDark ? AppColorsDark.textMuted : const Color(0xFF5B5F63),
+                                        ),
+                                      ),
+                                      Text(
+                                        'Tủ Lạnh & Thực Phẩm',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark ? Colors.white : AppColorsDark.background,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  Text(
-                                    'Tủ Lạnh & Thực Phẩm',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF10B981).withValues(alpha: 0.15),
+                              color: primaryColor.withValues(alpha: 0.15),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -383,7 +393,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: GoogleFonts.inter(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w800,
-                                color: const Color(0xFF10B981),
+                                color: (isDark && primaryColor.computeLuminance() < 0.08)
+                                    ? Colors.white
+                                    : primaryColor,
                               ),
                             ),
                           ),
@@ -394,7 +406,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         'Quản lý thực phẩm trong ngăn mát và ngăn đông. AI tự động cảnh báo hạn dùng và gợi ý món nấu ăn Eat Clean.',
                         style: GoogleFonts.inter(
                           fontSize: 12,
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                          color: isDark ? AppColorsDark.textMuted : const Color(0xFF5B5F63),
                           height: 1.35,
                         ),
                       ),
@@ -415,8 +427,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700),
                               ),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: isDark ? Colors.white : const Color(0xFF000000),
-                                foregroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+                                backgroundColor: primaryColor,
+                                foregroundColor: _settings.currentOnColor,
                                 padding: const EdgeInsets.symmetric(vertical: 10),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                 elevation: 0,
@@ -426,6 +438,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                     ],
+                  ),
                   ),
                 ),
 
@@ -445,10 +458,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF),
+                            color: isDark ? AppColorsDark.surface : const Color(0xFFFFFFFF),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
-                              color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                              color: isDark ? AppColorsDark.outline : AppColors.outline,
                               width: 1,
                             ),
                           ),
@@ -462,12 +475,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: GoogleFonts.inter(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  color: isDark ? Colors.white : AppColorsDark.background,
                                 ),
                               ),
                               Text(
                                 'InBody & Cân nặng',
-                                style: GoogleFonts.inter(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                                style: GoogleFonts.inter(fontSize: 11, color: isDark ? AppColorsDark.textMuted : const Color(0xFF64748B)),
                               ),
                             ],
                           ),
@@ -486,10 +499,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF),
+                            color: isDark ? AppColorsDark.surface : const Color(0xFFFFFFFF),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
-                              color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                              color: isDark ? AppColorsDark.outline : AppColors.outline,
                               width: 1,
                             ),
                           ),
@@ -503,12 +516,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: GoogleFonts.inter(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  color: isDark ? Colors.white : AppColorsDark.background,
                                 ),
                               ),
                               Text(
                                 'Huy hiệu & Báo cáo',
-                                style: GoogleFonts.inter(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                                style: GoogleFonts.inter(fontSize: 11, color: isDark ? AppColorsDark.textMuted : const Color(0xFF64748B)),
                               ),
                             ],
                           ),
@@ -556,7 +569,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       width: 48,
                                       height: 48,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => const Center(
+                                      errorBuilder: (_, _, _) => const Center(
                                         child: Icon(Icons.person, color: Colors.white, size: 28),
                                       ),
                                     );
@@ -568,7 +581,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       width: 48,
                                       height: 48,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => const Center(
+                                      errorBuilder: (_, _, _) => const Center(
                                         child: Icon(Icons.person, color: Colors.white, size: 28),
                                       ),
                                     );
@@ -662,9 +675,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                             ),
-                            child: Icon(Icons.health_and_safety_outlined, size: 18, color: const Color(0xFF0284C7)),
+                            child: Icon(Icons.health_and_safety_outlined, size: 18, color: AppColors.info),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -710,7 +723,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                             ),
                             child: const Icon(Icons.hub_outlined, size: 18, color: Color(0xFF8B5CF6)),
                           ),
@@ -756,7 +769,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                             ),
                             child: Icon(Icons.lock_reset_rounded, size: 18, color: primaryColor),
                           ),
@@ -869,71 +882,141 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Divider(color: borderColor, height: 1),
                   const SizedBox(height: 16),
 
-                  // Màu nhấn chủ đạo
+                  // Màu nhấn chủ đạo (Nút sổ lựa chọn bên phải)
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Màu nhấn chủ đạo (Telemetry Accent)',
-                        style: GoogleFonts.inter(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: textColor,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Màu nhấn chủ đạo',
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: textColor,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Áp dụng toàn bộ nút & điểm nhấn',
+                              style: GoogleFonts.inter(
+                                fontSize: 11,
+                                color: subTextColor,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                      const SizedBox(width: 10),
                       ValueListenableBuilder<String>(
                         valueListenable: _settings.accentColorNotifier,
-                        builder: (context, colorKey, _) {
-                          String label = 'NEON GREEN';
-                          if (colorKey == 'cyan_tech') label = 'CYAN TECH';
-                          if (colorKey == 'fire_amber') label = 'FIRE AMBER';
-                          return Text(
-                            label,
-                            style: GoogleFonts.inter(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: primaryColor,
+                        builder: (context, currentColorKey, _) {
+                          final options = [
+                            {'key': 'neon_green', 'label': 'Xanh lá', 'color': const Color(0xFF00E676)},
+                            {'key': 'cyan_tech', 'label': 'Xanh dương', 'color': const Color(0xFF00E5FF)},
+                            {'key': 'fire_amber', 'label': 'Vàng', 'color': const Color(0xFFFFB300)},
+                            {'key': 'obsidian_black', 'label': 'Đen', 'color': AppColorsDark.background},
+                          ];
+                          final activeOpt = options.firstWhere(
+                            (o) => o['key'] == currentColorKey,
+                            orElse: () => options.last,
+                          );
+                          final activeColor = activeOpt['color'] as Color;
+                          final activeLabel = activeOpt['label'] as String;
+
+                          return PopupMenuButton<String>(
+                            onSelected: (val) => _changeAccentColor(val),
+                            color: isDark ? AppColorsDark.surface : Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            itemBuilder: (_) => options.map((opt) {
+                              final k = opt['key'] as String;
+                              final lbl = opt['label'] as String;
+                              final col = opt['color'] as Color;
+                              final isSel = k == currentColorKey ||
+                                  (k == 'obsidian_black' && currentColorKey == 'navy_blue');
+                              return PopupMenuItem<String>(
+                                value: k,
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 16,
+                                      height: 16,
+                                      decoration: BoxDecoration(
+                                        color: col,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: isDark ? Colors.white24 : Colors.black12,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        lbl,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 13,
+                                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                          color: textColor,
+                                        ),
+                                      ),
+                                    ),
+                                    if (isSel)
+                                      Icon(
+                                        Icons.check_rounded,
+                                        size: 16,
+                                        color: isDark ? Colors.white : AppColorsDark.background,
+                                      ),
+                                  ],
+                                ),
+                              );
+                            }).toList(),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: borderColor),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 14,
+                                    height: 14,
+                                    decoration: BoxDecoration(
+                                      color: activeColor,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: isDark ? Colors.white24 : Colors.black12,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    activeLabel,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: textColor,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 18,
+                                    color: subTextColor,
+                                  ),
+                                ],
+                              ),
                             ),
                           );
                         },
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 12),
-                  ValueListenableBuilder<String>(
-                    valueListenable: _settings.accentColorNotifier,
-                    builder: (context, currentColorKey, _) {
-                      return Row(
-                        children: [
-                          _buildAccentColorOption(
-                            keyName: 'neon_green',
-                            label: 'Neon\nGreen',
-                            color: const Color(0xFF00E676),
-                            selected: currentColorKey == 'neon_green',
-                            onTap: () => _changeAccentColor('neon_green'),
-                            isDark: isDark,
-                          ),
-                          const SizedBox(width: 8),
-                          _buildAccentColorOption(
-                            keyName: 'cyan_tech',
-                            label: 'Cyan\nTech',
-                            color: const Color(0xFF00E5FF),
-                            selected: currentColorKey == 'cyan_tech',
-                            onTap: () => _changeAccentColor('cyan_tech'),
-                            isDark: isDark,
-                          ),
-                          const SizedBox(width: 8),
-                          _buildAccentColorOption(
-                            keyName: 'fire_amber',
-                            label: 'Fire\nAmber',
-                            color: const Color(0xFFFFB300),
-                            selected: currentColorKey == 'fire_amber',
-                            onTap: () => _changeAccentColor('fire_amber'),
-                            isDark: isDark,
-                          ),
-                        ],
-                      );
-                    },
                   ),
                   const SizedBox(height: 20),
                   Divider(color: borderColor, height: 1),
@@ -943,33 +1026,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Kích thước chữ hệ thống',
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: textColor,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Kích thước chữ hệ thống',
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: textColor,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Tối ưu trường nhìn khi tập tạ',
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              color: subTextColor,
+                            const SizedBox(height: 2),
+                            Text(
+                              'Tối ưu trường nhìn khi tập tạ',
+                              style: GoogleFonts.inter(
+                                fontSize: 11,
+                                color: subTextColor,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       ValueListenableBuilder<double>(
                         valueListenable: _settings.fontScaleNotifier,
                         builder: (context, scale, _) {
                           return Container(
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                               borderRadius: BorderRadius.circular(999),
                               border: Border.all(color: borderColor),
                             ),
@@ -1000,41 +1086,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
+                              ),
+                              child: Icon(Icons.contrast_rounded, size: 16, color: primaryColor),
                             ),
-                            child: Icon(Icons.contrast_rounded, size: 16, color: primaryColor),
-                          ),
-                          const SizedBox(width: 10),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Độ tương phản cao (High Contrast)',
-                                style: GoogleFonts.inter(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: textColor,
-                                ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Độ tương phản cao (High Contrast)',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: textColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Tăng cường viền OLED và text readouts',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11,
+                                      color: subTextColor,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Tăng cường viền OLED và text readouts',
-                                style: GoogleFonts.inter(
-                                  fontSize: 11,
-                                  color: subTextColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       ValueListenableBuilder<bool>(
                         valueListenable: _settings.highContrastNotifier,
                         builder: (context, highContrast, _) {
@@ -1069,20 +1160,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Hệ thống chuẩn (Unit System)',
-                        style: GoogleFonts.inter(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: textColor,
+                      Expanded(
+                        child: Text(
+                          'Hệ thống chuẩn (Unit System)',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: textColor,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       ValueListenableBuilder<String>(
                         valueListenable: _settings.unitSystemNotifier,
                         builder: (context, sys, _) {
                           return Container(
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                               borderRadius: BorderRadius.circular(999),
                               border: Border.all(color: borderColor),
                             ),
@@ -1116,7 +1210,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF111613) : const Color(0xFFF8F9FA),
+                            color: isDark ? const Color(0xFF111613) : AppColors.surfaceTinted,
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(color: borderColor),
                           ),
@@ -1159,7 +1253,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF111613) : const Color(0xFFF8F9FA),
+                            color: isDark ? const Color(0xFF111613) : AppColors.surfaceTinted,
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(color: borderColor),
                           ),
@@ -1214,7 +1308,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             height: 32,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                              color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                             ),
                             child: Icon(Icons.notifications_active_outlined, size: 18, color: primaryColor),
                           ),
@@ -1316,7 +1410,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   color: isDark ? const Color(0xFF1E1416) : const Color(0xFFFFF1F2),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: const Color(0xFFFF4B4B).withValues(alpha: 0.4),
+                    color: AppColors.error.withValues(alpha: 0.4),
                     width: 1,
                   ),
                 ),
@@ -1330,7 +1424,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: GoogleFonts.inter(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: const Color(0xFFFF4B4B),
+                        color: AppColors.error,
                         letterSpacing: -0.01,
                       ),
                     ),
@@ -1410,7 +1504,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.08,
-            color: const Color(0xFF767B79),
+            color: AppColorsDark.textMuted,
           ),
         ),
         if (hasActiveSync)
@@ -1487,7 +1581,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           decoration: BoxDecoration(
             color: selected
                 ? primaryColor
-                : (isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4)),
+                : (isDark ? AppColorsDark.surface : AppColors.surfaceMuted),
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
               color: selected
@@ -1513,7 +1607,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                 color: selected
                     ? activeTextColor
-                    : (isDark ? const Color(0xFF94A398) : const Color(0xFF52525B)),
+                    : (isDark ? AppColorsDark.textMuted : const Color(0xFF52525B)),
               ),
             ),
           ),
@@ -1539,8 +1633,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
           decoration: BoxDecoration(
             color: selected
-                ? (isDark ? const Color(0xFF1E2420) : Colors.white)
-                : (isDark ? const Color(0xFF111413) : const Color(0xFFF8F9FA)),
+                ? (isDark ? AppColorsDark.surface : Colors.white)
+                : (isDark ? const Color(0xFF111413) : AppColors.surfaceTinted),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: selected ? color : (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.06)),
@@ -1581,7 +1675,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 style: GoogleFonts.inter(
                   fontSize: 11,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? (isDark ? Colors.white : Colors.black) : (isDark ? const Color(0xFF94A398) : const Color(0xFF767B79)),
+                  color: selected ? (isDark ? Colors.white : Colors.black) : (isDark ? AppColorsDark.textMuted : AppColorsDark.textMuted),
                   height: 1.1,
                 ),
               ),
@@ -1627,7 +1721,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           style: GoogleFonts.inter(
             fontSize: 11.5,
             fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-            color: active ? activeTextColor : const Color(0xFF767B79),
+            color: active ? activeTextColor : AppColorsDark.textMuted,
           ),
         ),
       ),
@@ -1662,7 +1756,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: GoogleFonts.inter(
                 fontSize: 12,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? activeTextColor : const Color(0xFF767B79),
+                color: active ? activeTextColor : AppColorsDark.textMuted,
               ),
             ),
           ),
@@ -1699,7 +1793,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           showModalBottomSheet(
             context: context,
             isScrollControlled: true,
-            backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+            backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
             shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
             builder: (ctx) => StatefulBuilder(
               builder: (ctx, setModalState) {
@@ -1758,7 +1852,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               label: Text('$mins phút'),
                               selected: isSel,
                               selectedColor: primaryColor,
-                              backgroundColor: isDark ? const Color(0xFF262E2A) : const Color(0xFFF1F5F9),
+                              backgroundColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted,
                               labelStyle: TextStyle(
                                 color: isSel ? Colors.white : textColor,
                                 fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
@@ -1790,7 +1884,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 decoration: InputDecoration(
                                   contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                   filled: true,
-                                  fillColor: isDark ? const Color(0xFF262E2A) : const Color(0xFFF1F5F9),
+                                  fillColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted,
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
                                   suffixText: 'p',
                                 ),
@@ -1823,14 +1917,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 10),
                                     decoration: BoxDecoration(
-                                      color: isDark ? const Color(0xFF262E2A) : const Color(0xFFF1F5F9),
+                                      color: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted,
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: DropdownButtonHideUnderline(
                                       child: DropdownButton<int>(
                                         value: tempStartHour,
                                         isExpanded: true,
-                                        dropdownColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+                                        dropdownColor: isDark ? AppColorsDark.surface : Colors.white,
                                         items: List.generate(11, (i) => i + 5).map((h) => DropdownMenuItem(
                                           value: h,
                                           child: Text('${h.toString().padLeft(2, '0')}:00 sáng', style: TextStyle(color: textColor, fontSize: 13)),
@@ -1854,14 +1948,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 10),
                                     decoration: BoxDecoration(
-                                      color: isDark ? const Color(0xFF262E2A) : const Color(0xFFF1F5F9),
+                                      color: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceMuted,
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: DropdownButtonHideUnderline(
                                       child: DropdownButton<int>(
                                         value: tempEndHour,
                                         isExpanded: true,
-                                        dropdownColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+                                        dropdownColor: isDark ? AppColorsDark.surface : Colors.white,
                                         items: List.generate(8, (i) => i + 17).map((h) => DropdownMenuItem(
                                           value: h,
                                           child: Text('${h.toString().padLeft(2, '0')}:00 tối', style: TextStyle(color: textColor, fontSize: 13)),
@@ -1957,7 +2051,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                  color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: primaryColor.withValues(alpha: 0.3)),
                 ),
@@ -2019,7 +2113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1E2420) : const Color(0xFFF1F3F4),
+                  color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: primaryColor.withValues(alpha: 0.3)),
                 ),
@@ -2379,7 +2473,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF0284C7).withValues(alpha: 0.08),
+                            color: AppColors.info.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Row(
@@ -2388,7 +2482,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               const SizedBox(width: 6),
                               Text(
                                 'ĐỒNG HỒ THÔNG MINH & WEARABLE',
-                                style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.bold, color: const Color(0xFF0284C7)),
+                                style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.info),
                               ),
                             ],
                           ),
@@ -2399,7 +2493,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icons.apple_rounded,
                           title: 'Apple Health / Apple Watch',
                           subtitle: 'Đồng bộ nhịp tim, bước chân & Calo đốt cháy theo thời gian thực',
-                          color: const Color(0xFF0F172A),
+                          color: AppColorsDark.background,
                           isConnected: connectAppleHealth,
                           isDark: isDark,
                           textColor: textColor,
@@ -2534,7 +2628,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icons.storefront_rounded,
                           title: 'WinMart / Bách Hóa Xanh',
                           subtitle: 'Liên kết thẻ thành viên tích điểm khi mua ức gà, thịt bò & rau xanh',
-                          color: const Color(0xFFDC2626),
+                          color: AppColors.error,
                           isConnected: connectWinmart,
                           isDark: isDark,
                           textColor: textColor,
@@ -2611,10 +2705,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
+        color: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isConnected ? color.withValues(alpha: 0.4) : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+          color: isConnected ? color.withValues(alpha: 0.4) : (isDark ? Colors.white12 : AppColors.outline),
           width: isConnected ? 1.4 : 1,
         ),
       ),
@@ -2724,7 +2818,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Container(
                             padding: const EdgeInsets.all(7),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0284C7).withValues(alpha: 0.15),
+                              color: AppColors.info.withValues(alpha: 0.15),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: const Icon(Icons.health_and_safety_outlined, color: Color(0xFF0284C7), size: 22),
@@ -2748,9 +2842,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0284C7).withValues(alpha: 0.08),
+                      color: AppColors.info.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFF0284C7).withValues(alpha: 0.2)),
+                      border: Border.all(color: AppColors.info.withValues(alpha: 0.2)),
                     ),
                     child: Row(
                       children: [
@@ -2781,7 +2875,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFDC2626).withValues(alpha: 0.12),
+                                color: AppColors.error.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: const Text('Kiêng & Hạn chế', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
@@ -2829,11 +2923,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                   decoration: BoxDecoration(
                                     color: isSel
-                                        ? (isDark ? const Color(0xFF0284C7).withValues(alpha: 0.25) : const Color(0xFFE0F2FE))
-                                        : (isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC)),
+                                        ? (isDark ? AppColors.info.withValues(alpha: 0.25) : const Color(0xFFE0F2FE))
+                                        : (isDark ? AppColorsDark.surface : AppColors.surfaceTinted),
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
-                                      color: isSel ? const Color(0xFF0284C7) : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                                      color: isSel ? AppColors.info : (isDark ? Colors.white12 : AppColors.outline),
                                       width: isSel ? 1.5 : 1,
                                     ),
                                   ),
@@ -2854,7 +2948,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       Icon(
                                         isSel ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
                                         size: 18,
-                                        color: isSel ? const Color(0xFF0284C7) : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
+                                        color: isSel ? AppColors.info : (isDark ? Colors.white38 : AppColorsDark.textMuted),
                                       ),
                                     ],
                                   ),
@@ -2925,11 +3019,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                   decoration: BoxDecoration(
                                     color: isSel
-                                        ? (isDark ? const Color(0xFFD97706).withValues(alpha: 0.25) : const Color(0xFFFEF3C7))
-                                        : (isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC)),
+                                        ? (isDark ? AppColors.warning.withValues(alpha: 0.25) : const Color(0xFFFEF3C7))
+                                        : (isDark ? AppColorsDark.surface : AppColors.surfaceTinted),
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
-                                      color: isSel ? const Color(0xFFD97706) : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                                      color: isSel ? AppColors.warning : (isDark ? Colors.white12 : AppColors.outline),
                                       width: isSel ? 1.5 : 1,
                                     ),
                                   ),
@@ -2950,7 +3044,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       Icon(
                                         isSel ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
                                         size: 18,
-                                        color: isSel ? const Color(0xFFD97706) : (isDark ? Colors.white38 : const Color(0xFF94A3B8)),
+                                        color: isSel ? AppColors.warning : (isDark ? Colors.white38 : AppColorsDark.textMuted),
                                       ),
                                     ],
                                   ),
@@ -2978,7 +3072,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         ),
                                       ),
                                       backgroundColor: isDark
-                                          ? const Color(0xFFD97706).withValues(alpha: 0.25)
+                                          ? AppColors.warning.withValues(alpha: 0.25)
                                           : const Color(0xFFFEF3C7),
                                       side: const BorderSide(color: Color(0xFFD97706)),
                                       deleteIcon: const Icon(Icons.close_rounded, size: 16, color: Color(0xFFD97706)),
@@ -3007,7 +3101,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   hintText: 'Thêm nguyên liệu dị ứng khác (VD: Mè, Nấm, Thịt bò...)',
                                   hintStyle: TextStyle(fontSize: 11.5, color: subTextColor),
                                   filled: true,
-                                  fillColor: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
+                                  fillColor: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
                                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(10),
@@ -3034,7 +3128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               icon: const Icon(Icons.add_rounded, size: 18),
                               label: const Text('Thêm', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFD97706),
+                                backgroundColor: AppColors.warning,
                                 foregroundColor: Colors.white,
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -3053,7 +3147,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     width: double.infinity,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0284C7),
+                        backgroundColor: AppColors.info,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 13),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -3111,7 +3205,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (dialogCtx) {
         return AlertDialog(
-          backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF151B18) : Colors.white,
+          backgroundColor: Theme.of(context).brightness == Brightness.dark ? AppColorsDark.surface : Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Text(
             'Xác nhận đăng xuất',
@@ -3131,7 +3225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFFF4B4B),
+                backgroundColor: AppColors.error,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),

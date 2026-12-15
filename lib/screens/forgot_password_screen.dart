@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/services.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -28,6 +29,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _handleResetPassword() async {
+    HapticFeedback.selectionClick();
     final email = _emailController.text.trim();
     final newPassword = _newPasswordController.text;
     final confirmPassword = _confirmPasswordController.text;
@@ -53,184 +55,211 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       final res = await ApiService.resetPassword(email, newPassword);
       if (!mounted) return;
 
-      showDialog(
+      showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: const [
-              Icon(Icons.check_circle, color: Color(0xFF00E676)),
-              SizedBox(width: 8),
-              Text('Thành công', style: TextStyle(fontWeight: FontWeight.bold)),
-            ],
-          ),
-          content: Text(res['message']?.toString() ?? 'Mật khẩu của bạn đã được cập nhật thành công. Vui lòng đăng nhập lại.'),
-          actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.onPrimary,
-              ),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                Navigator.of(context).pop(); // Quay lại trang đăng nhập
-              },
-              child: const Text('Đến Đăng Nhập'),
+        builder: (ctx) {
+          final theme = Theme.of(ctx);
+          final isDark = theme.brightness == Brightness.dark;
+          final successColor =
+              isDark ? AppColorsDark.success : AppColors.success;
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: successColor),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text('Thành công', style: theme.textTheme.titleLarge),
+                ),
+              ],
             ),
-          ],
-        ),
+            content: Text(
+              res['message']?.toString() ??
+                  'Mật khẩu của bạn đã được cập nhật thành công. Vui lòng đăng nhập lại.',
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).pop(); // Quay lại trang đăng nhập
+                },
+                child: const Text('Đến Đăng Nhập'),
+              ),
+            ],
+          );
+        },
       );
     } catch (e) {
       if (!mounted) return;
-      _showToast(e.toString().replaceFirst('Exception: ', ''));
+      _showToast(
+        ApiService.friendlyError(
+          e,
+          fallback: 'Không thể đặt lại mật khẩu. Vui lòng thử lại.',
+        ),
+      );
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   void _showToast(String message) {
+    final errorBg = Theme.of(context).colorScheme.error;
+    final foreground = AppColors.contrastOn(errorBg);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor: AppColors.fire,
+        content: Text(
+          message,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: foreground,
+                fontWeight: FontWeight.w600,
+              ),
+        ),
+        backgroundColor: errorBg,
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
     return Scaffold(
-      backgroundColor: AppColors.surfaceContainerLowest,
       appBar: AppBar(
         title: const Text('Đặt lại mật khẩu'),
         backgroundColor: Colors.transparent,
-        elevation: 0,
       ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-            child: Column(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xl,
+              vertical: AppSpacing.md,
+            ),
+            child: AppEntrance(
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Icon Header
-                Container(
-                  width: 72,
-                  height: 72,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.lock_reset, size: 38, color: AppColors.primary),
+                Center(
+                  child: Container(
+                    width: 72,
+                    height: 72,
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: scheme.outline),
+                    ),
+                    child: Icon(
+                      Icons.lock_reset_rounded,
+                      size: 36,
+                      color: scheme.primary,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: AppSpacing.lg),
 
                 Text(
                   'Quên mật khẩu?',
-                  style: AppTypography.displayLarge(color: AppColors.onSurface).copyWith(fontSize: 26),
+                  style: theme.textTheme.headlineLarge,
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: AppSpacing.xs),
                 Text(
                   'Nhập email tài khoản và thiết lập mật khẩu mới để tiếp tục hành trình tập luyện.',
-                  style: AppTypography.bodyMedium(color: AppColors.onSurfaceVariant),
+                  style: theme.textTheme.bodyMedium,
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: AppSpacing.xxl),
 
                 // Email Input
                 TextField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
-                  decoration: InputDecoration(
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
                     labelText: 'Email đăng ký',
                     hintText: 'vidu@gym.com',
-                    prefixIcon: const Icon(Icons.email_outlined),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                    prefixIcon: Icon(Icons.email_outlined),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.md),
 
                 // New Password Input
                 TextField(
                   controller: _newPasswordController,
                   obscureText: _obscurePassword,
+                  textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
                     labelText: 'Mật khẩu mới (tối thiểu 6 ký tự)',
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
-                      icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
-                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      tooltip:
+                          _obscurePassword ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+                      icon: Icon(
+                        _obscurePassword
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                      ),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.md),
 
                 // Confirm Password Input
                 TextField(
                   controller: _confirmPasswordController,
                   obscureText: _obscureConfirmPassword,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _isLoading ? null : _handleResetPassword(),
                   decoration: InputDecoration(
                     labelText: 'Xác nhận mật khẩu mới',
-                    prefixIcon: const Icon(Icons.lock_reset),
+                    prefixIcon: const Icon(Icons.lock_reset_rounded),
                     suffixIcon: IconButton(
-                      icon: Icon(_obscureConfirmPassword ? Icons.visibility_off : Icons.visibility),
-                      onPressed: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      tooltip: _obscureConfirmPassword
+                          ? 'Hiện mật khẩu'
+                          : 'Ẩn mật khẩu',
+                      icon: Icon(
+                        _obscureConfirmPassword
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                      ),
+                      onPressed: () => setState(
+                        () => _obscureConfirmPassword =
+                            !_obscureConfirmPassword,
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: AppSpacing.xl),
 
                 // Submit Button
                 ElevatedButton(
                   onPressed: _isLoading ? null : _handleResetPassword,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: AppColors.onPrimary,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    elevation: 0,
-                  ),
                   child: _isLoading
-                      ? const SizedBox(
+                      ? SizedBox(
                           height: 20,
                           width: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : Text(
-                          'CẬP NHẬT MẬT KHẨU',
-                          style: GoogleFonts.spaceGrotesk(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.5,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: scheme.onPrimary,
                           ),
-                        ),
+                        )
+                      : const Text('CẬP NHẬT MẬT KHẨU'),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.md),
 
                 // Cancel & Back
                 TextButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: Text(
-                    'Quay lại Đăng nhập',
-                    style: AppTypography.bodyMedium(color: AppColors.primary).copyWith(fontWeight: FontWeight.bold),
-                  ),
+                  child: const Text('Quay lại Đăng nhập'),
                 ),
               ],
+            ),
             ),
           ),
         ),

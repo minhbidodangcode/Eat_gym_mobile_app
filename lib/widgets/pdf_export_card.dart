@@ -260,7 +260,7 @@ class PdfExportCard extends StatelessWidget {
                             fontSize: 12,
                             fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                             color: isSelected
-                                ? Colors.black
+                                ? Theme.of(context).colorScheme.onPrimary
                                 : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF64748B)),
                           ),
                         ),

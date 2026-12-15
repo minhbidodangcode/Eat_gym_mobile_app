@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user_onboarding_model.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
+import '../widgets/app_skeleton.dart';
 
 class UpdateBodyStatsScreen extends StatefulWidget {
   const UpdateBodyStatsScreen({super.key});
@@ -19,6 +22,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
   double targetWeight = 68.0;
   double bodyFat = 17.5;
   double targetFat = 15.0;
+  bool _isLoading = true;
   bool _isSaving = false;
   Map<String, int> measurements = {
     'Vòng ngực': 96,
@@ -91,8 +95,10 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
       } else {
         targetWeight = weight >= 5 ? weight - 3.0 : weight;
       }
-      if (mounted) setState(() {});
-    } catch (_) {}
+      if (mounted) setState(() => _isLoading = false);
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   @override
@@ -106,78 +112,99 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.background,
-        elevation: 0,
-        scrolledUnderElevation: 0,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         leading: IconButton(
-          icon: const Icon(
+          tooltip: 'Quay lại',
+          icon: Icon(
             Icons.arrow_back_ios_new_rounded,
             size: 18,
-            color: AppColors.primary,
+            color: scheme.onSurface,
           ),
           onPressed: () => Navigator.of(context).pop(),
         ),
         centerTitle: true,
-        title: Text(
-          'Cập nhật vóc dáng',
-          style: AppTypography.titleSmallBold(color: AppColors.onSurface),
-        ),
+        title: const Text('Cập nhật vóc dáng'),
       ),
       body: SafeArea(
-        child: Column(
-          children: [
-            // Tab Bar
-            _buildTabBar(),
-            // Scrollable Content
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: _buildTabContent(),
+        child: _isLoading
+            ? const AppCardSkeletonList(itemCount: 3, showHeaderBanner: false)
+            : Column(
+                children: [
+                  // Tab Bar
+                  _buildTabBar(),
+                  // Scrollable Content
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: AppEntrance(child: _buildTabContent()),
+                    ),
+                  ),
+                  // Save Button
+                  _buildSaveButton(),
+                ],
               ),
-            ),
-            // Save Button
-            _buildSaveButton(),
-          ],
-        ),
       ),
     );
   }
 
   Widget _buildTabBar() {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Container(
-      color: AppColors.background,
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.xxs,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
       child: Container(
         decoration: BoxDecoration(
-          color: AppColors.surfaceContainer,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.outline),
+          color: scheme.surfaceContainer,
+          borderRadius: AppRadius.mdAll,
+          border: Border.all(color: scheme.outline),
         ),
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.all(AppSpacing.xxs),
         child: Row(
           children: List.generate(_tabLabels.length, (index) {
             final bool isSelected = selectedTabIndex == index;
             return Expanded(
-              child: GestureDetector(
-                onTap: () {
-                  setState(() {
-                    selectedTabIndex = index;
-                  });
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
-                    color: isSelected ? AppColors.primary : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    _tabLabels[index],
-                    style: AppTypography.labelSemibold(
-                      color: isSelected ? AppColors.onPrimary : AppColors.textMuted,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: AppRadius.smAll,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      selectedTabIndex = index;
+                    });
+                  },
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected ? scheme.primary : Colors.transparent,
+                      borderRadius: AppRadius.smAll,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      _tabLabels[index],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: isSelected
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -224,24 +251,22 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.15)),
+        border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)),
       ),
       child: Column(
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
-            children: const [
-              Icon(Icons.track_changes, size: 16, color: AppColors.primary),
-              SizedBox(width: 6),
+            children: [
+              Icon(Icons.track_changes, size: 16, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: AppSpacing.xs),
               Text(
                 'MỤC TIÊU CÂN NẶNG',
-                style: TextStyle(
-                  color: AppColors.primary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.5,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
@@ -266,19 +291,19 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 children: [
                   Text(
                     targetWeight.toStringAsFixed(1),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 36,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.darkNavy,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Text(
+                  Text(
                     'kg',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w500,
-                      color: AppColors.grey,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -304,15 +329,15 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 24),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
         children: [
-          const Text(
+          Text(
             'CÂN NẶNG HÔM NAY',
             style: TextStyle(
-              color: AppColors.grey,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontSize: 13,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.5,
@@ -338,19 +363,19 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 children: [
                   Text(
                     weight.toStringAsFixed(1),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 48,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.darkNavy,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Text(
+                  Text(
                     'kg',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w500,
-                      color: AppColors.grey,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -378,7 +403,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.white,
+              color: Theme.of(context).colorScheme.surface,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
@@ -387,16 +412,16 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 Text(
                   'Ngày đo',
                   style: TextStyle(
-                    color: AppColors.grey,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Hôm nay, 26/09',
                   style: TextStyle(
-                    color: AppColors.darkNavy,
+                    color: Theme.of(context).colorScheme.onSurface,
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
@@ -410,7 +435,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.white,
+              color: Theme.of(context).colorScheme.surface,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(
@@ -419,7 +444,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 Text(
                   'So với lần trước',
                   style: TextStyle(
-                    color: AppColors.grey,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
                   ),
@@ -445,10 +470,10 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Ghi chú (không bắt buộc)',
           style: TextStyle(
-            color: AppColors.darkNavy,
+            color: Theme.of(context).colorScheme.onSurface,
             fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
@@ -456,7 +481,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
         const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(
-            color: AppColors.lightPurple,
+            color: Theme.of(context).colorScheme.surfaceContainerLow,
             borderRadius: BorderRadius.circular(12),
           ),
           child: TextField(
@@ -467,17 +492,20 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 notes = value;
               });
             },
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: 'VD: đo sau khi ngủ dậy, chưa ăn sáng...',
               hintStyle: TextStyle(
-                color: AppColors.grey,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 14,
               ),
-              border: InputBorder.none,
+              filled: false,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
               contentPadding: EdgeInsets.all(16),
             ),
-            style: const TextStyle(
-              color: AppColors.darkNavy,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
               fontSize: 14,
             ),
           ),
@@ -506,24 +534,22 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.15)),
+        border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15)),
       ),
       child: Column(
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
-            children: const [
-              Icon(Icons.track_changes, size: 16, color: AppColors.primary),
-              SizedBox(width: 6),
+            children: [
+              Icon(Icons.track_changes, size: 16, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: AppSpacing.xs),
               Text(
                 'MỤC TIÊU TỶ LỆ MỠ',
-                style: TextStyle(
-                  color: AppColors.primary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.5,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
@@ -548,19 +574,19 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 children: [
                   Text(
                     targetFat.toStringAsFixed(1),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 36,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.darkNavy,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Text(
+                  Text(
                     '%',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w500,
-                      color: AppColors.grey,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -586,15 +612,15 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 24),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
         children: [
-          const Text(
+          Text(
             'TỶ LỆ MỠ CƠ THỂ',
             style: TextStyle(
-              color: AppColors.grey,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontSize: 13,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.5,
@@ -620,19 +646,19 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 children: [
                   Text(
                     bodyFat.toStringAsFixed(1),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 48,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.darkNavy,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Text(
+                  Text(
                     '%',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w500,
-                      color: AppColors.grey,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -658,7 +684,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -667,7 +693,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
           Text(
             'Nguồn đo',
             style: TextStyle(
-              color: AppColors.grey,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontSize: 13,
               fontWeight: FontWeight.w500,
             ),
@@ -679,20 +705,20 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: AppColors.grey.withValues(alpha: 0.3)),
+                borderSide: BorderSide(color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3)),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: AppColors.grey.withValues(alpha: 0.3)),
+                borderSide: BorderSide(color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.3)),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: AppColors.darkNavy),
+                borderSide: BorderSide(color: Theme.of(context).colorScheme.onSurface),
               ),
             ),
-            icon: const Icon(Icons.keyboard_arrow_down, color: AppColors.darkNavy),
-            style: const TextStyle(
-              color: AppColors.darkNavy,
+            icon: Icon(Icons.keyboard_arrow_down, color: Theme.of(context).colorScheme.onSurface),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
               fontSize: 15,
               fontWeight: FontWeight.w500,
             ),
@@ -733,8 +759,8 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
         children: [
           Text(
             label,
-            style: const TextStyle(
-              color: AppColors.darkNavy,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
               fontSize: 15,
               fontWeight: FontWeight.w500,
             ),
@@ -745,7 +771,7 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 width: 72,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: AppColors.darkNavy,
+                  color: Theme.of(context).colorScheme.onSurface,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Center(
@@ -753,13 +779,16 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                     controller: _measurementControllers[label],
                     textAlign: TextAlign.center,
                     keyboardType: TextInputType.number,
-                    style: const TextStyle(
-                      color: AppColors.white,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.surface,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
                     decoration: const InputDecoration(
-                      border: InputBorder.none,
+                      filled: false,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
                       contentPadding: EdgeInsets.zero,
                       isDense: true,
                     ),
@@ -775,10 +804,10 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 'cm',
                 style: TextStyle(
-                  color: AppColors.grey,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
                 ),
@@ -804,13 +833,13 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           border: Border.all(
-            color: AppColors.darkNavy,
+            color: Theme.of(context).colorScheme.onSurface,
             width: 1.5,
           ),
         ),
         child: Icon(
           icon,
-          color: AppColors.darkNavy,
+          color: Theme.of(context).colorScheme.onSurface,
           size: 22,
         ),
       ),
@@ -976,8 +1005,8 @@ class _UpdateBodyStatsScreenState extends State<UpdateBodyStatsScreen> {
         child: ElevatedButton(
           onPressed: _isSaving ? null : _handleSave,
           style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.darkNavy,
-            foregroundColor: AppColors.white,
+            backgroundColor: Theme.of(context).colorScheme.onSurface,
+            foregroundColor: Theme.of(context).colorScheme.surface,
             elevation: 0,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),

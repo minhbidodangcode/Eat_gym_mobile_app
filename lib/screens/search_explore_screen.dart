@@ -7,10 +7,15 @@ import 'package:google_fonts/google_fonts.dart';
 import '../services/ai/dietary_safety_service.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
 import 'cooking_timer_screen.dart';
 import 'profile_screen.dart';
+import '../services/recipe_bookmark_service.dart';
+import '../widgets/add_to_meal_plan_sheet.dart';
 import 'recipe_search_screen.dart';
 import 'scan_screen.dart';
+import 'smart_fridge_screen.dart';
 
 enum SearchSortMode {
   relevance, // Mặc định: Phù hợp nhất theo phân cụm K-Means
@@ -184,6 +189,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
   String _selectedSuggestion = '';
   int _searchTabIndex = 0; // 0: Tìm kiếm công thức (mặc định), 1: Tìm kiếm Blog / Tài khoản
   bool _isSuggesting = false; // Hiển thị danh sách đề xuất nhanh ngay dưới thanh tìm kiếm khi chạm vào
+  bool _isLoadingRecipes = false;
   List<Map<String, dynamic>> _results = [];
   List<Map<String, dynamic>> _blogAccounts = [];
   List<Map<String, dynamic>> _recentBlogs = [];
@@ -220,7 +226,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
       'fat': 10.0,
       'time': '15 phút',
       'badge': 'HIGH PROTEIN',
-      'badgeColor': const Color(0xFF10B981),
+      'badgeColor': AppColors.success,
       'image': 'https://images.unsplash.com/photo-1544025162-d76694265947?w=800',
       'author': 'HLV Tuấn Anh',
       'description': 'Món ăn giàu đạm hỗ trợ phục hồi và phát triển cơ bắp tối đa sau buổi tập chân nặng.',
@@ -237,7 +243,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
       'fat': 22.0,
       'time': '15 phút',
       'badge': 'HIGH PROTEIN',
-      'badgeColor': const Color(0xFF10B981),
+      'badgeColor': AppColors.success,
       'image': 'https://images.unsplash.com/photo-1467003909585-2f8a72700288?w=800',
       'author': 'Chef Gymer Huy',
       'description': 'Cá hồi giàu Omega-3 và đạm tinh khiết, áp chảo sốt chanh leo chua ngọt thơm mềm.',
@@ -271,7 +277,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
       'fat': 4.0,
       'time': '5 phút',
       'badge': 'HIGH PROTEIN',
-      'badgeColor': const Color(0xFF10B981),
+      'badgeColor': AppColors.success,
       'image': 'https://images.unsplash.com/photo-1553530666-ba11a7da3888?w=800',
       'author': 'HLV Tuấn Anh',
       'description': 'Smoothie phục hồi sau buổi tập, kết hợp 1 muỗng whey isolate, chuối chín và yến mạch xay mịn.',
@@ -322,7 +328,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
       'fat': 10.0,
       'time': '12 phút',
       'badge': 'HIGH PROTEIN',
-      'badgeColor': const Color(0xFF10B981),
+      'badgeColor': AppColors.success,
       'image': 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=800',
       'author': 'Coach Nam',
       'description': 'Thịt bò thăn thái lát áp chảo vừa chín tới mềm ngọt cùng rau mầm và sốt dầu giấm.',
@@ -339,7 +345,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
       'fat': 6.0,
       'time': '5 phút',
       'badge': 'CLEAN CARB',
-      'badgeColor': const Color(0xFF3B82F6),
+      'badgeColor': AppColors.macroCarbs,
       'image': 'https://images.unsplash.com/photo-1517673132405-a56a62b18caf?w=800',
       'author': 'Mai Linh EatClean',
       'description': 'Bữa sáng nhanh gọn nạp carb phức hợp hấp thu chậm, giữ năng lượng ổn định cả ngày.',
@@ -407,7 +413,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
       'fat': 6.0,
       'time': '18 phút',
       'badge': 'FOODBLOG',
-      'badgeColor': const Color(0xFF10B981),
+      'badgeColor': AppColors.success,
       'image': 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=800',
       'author': 'Minh Bi FoodBlog',
       'description': 'Món ức gà cuộn giòn ngọt mọng nước, chuẩn thực đơn siết cơ giảm mỡ ít carb.',
@@ -424,6 +430,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
   }
 
   Future<void> _loadApiRecipes() async {
+    if (mounted) setState(() => _isLoadingRecipes = true);
     try {
       final safety = await DietarySafetyService.loadUserSafetyProfile();
       _activeAllergies = safety['allergies'] ?? [];
@@ -447,7 +454,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
           'fat': (p['fat'] is num) ? (p['fat'] as num).toDouble() : 8.0,
           'time': '${p['time'] ?? 15} phút',
           'badge': 'FOODBLOG',
-          'badgeColor': const Color(0xFF10B981),
+          'badgeColor': AppColors.success,
           'image': RecipeImageDatabase.resolveImage(p['title'] ?? '', existingImage: p['image']),
           'author': p['authorName'] ?? 'Gymer FoodBlog',
           'authorAvatar': p['authorAvatar'],
@@ -483,7 +490,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                       'fat': (p['fat'] is num) ? (p['fat'] as num).toDouble() : 8.0,
                       'time': '${p['time'] ?? 15} phút',
                       'badge': 'FOODBLOG',
-                      'badgeColor': const Color(0xFF10B981),
+                      'badgeColor': AppColors.success,
                       'image': RecipeImageDatabase.resolveImage(p['title'] ?? '', existingImage: p['image']),
                       'author': p['authorName'] ?? p['authorUsername'] ?? 'Gymer FoodBlog',
                       'authorAvatar': p['authorAvatar'],
@@ -530,16 +537,16 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
 
             // Xác định badge phù hợp theo tỷ lệ dinh dưỡng
             String badge = 'BALANCED';
-            Color badgeColor = const Color(0xFF3B82F6);
+            Color badgeColor = AppColors.macroCarbs;
             if (protein >= 35) {
               badge = 'HIGH PROTEIN';
-              badgeColor = const Color(0xFF10B981);
+              badgeColor = AppColors.success;
             } else if (carbs >= 40) {
               badge = 'CLEAN CARB';
               badgeColor = const Color(0xFF6366F1);
             } else if (carbs <= 15) {
               badge = 'LOW CARB';
-              badgeColor = const Color(0xFFF59E0B);
+              badgeColor = AppColors.macroFat;
             }
 
             final rawIngs = (r['ingredients'] as List? ?? []);
@@ -590,7 +597,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                   'fat': (p['fat'] ?? 8).toDouble(),
                   'time': '${p['time'] ?? 15} phút',
                   'badge': 'FOODBLOG',
-                  'badgeColor': const Color(0xFF10B981),
+                  'badgeColor': AppColors.success,
                   'image': RecipeImageDatabase.resolveImage(p['title'] ?? '', existingImage: p['image']),
                   'author': p['authorName'] ?? 'Gymer Chef',
                   'authorAvatar': p['authorAvatar'],
@@ -700,6 +707,10 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
           _results = List.from(_mockResults);
         });
       }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingRecipes = false);
+      }
     }
   }
 
@@ -767,9 +778,23 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
     return _filteredResults.take(30).toList();
   }
 
+  bool _hasAllergyWarning(Map<String, dynamic> item) {
+    if (_activeAllergies.isEmpty) return false;
+    final res = DietarySafetyService.checkTextSafety(
+      title: (item['title'] ?? '').toString(),
+      ingredients: item['ingredientsText'] != null
+          ? [item['ingredientsText']]
+          : (item['ingredients'] is List ? (item['ingredients'] as List) : null),
+      description: item['description']?.toString(),
+      activeAllergies: _activeAllergies,
+      activeMedical: _activeMedical,
+    );
+    return res.allergyWarnings.isNotEmpty;
+  }
+
   List<Map<String, dynamic>> get _filteredResults {
     final query = _searchController.text.trim().toLowerCase();
-    final filterKey = '$query|$_selectedSuggestion|$_selectedMacroFilter|${_sortMode.index}|${_results.length}';
+    final filterKey = '$query|$_selectedSuggestion|$_selectedMacroFilter|${_sortMode.index}|${_results.length}|${_activeAllergies.join(",")}';
     if (filterKey == _cachedFilterKey && _cachedFilteredList.isNotEmpty) {
       return _cachedFilteredList;
     }
@@ -780,6 +805,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
     final detectedCategory = intentInfo['category'] as IntentCategory;
 
     final filtered = _results.where((item) {
+      if (_hasAllergyWarning(item)) return false;
       final title = (item['_tL'] ?? (item['title'] ?? '').toString().toLowerCase()) as String;
       final titleNormalized = (item['_tN'] ?? _removeDiacritics(title)) as String;
       final author = (item['_aL'] ?? (item['author'] ?? '').toString().toLowerCase()) as String;
@@ -995,24 +1021,27 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
     final image = item['image']?.toString();
 
     return InkWell(
-      onTap: () {
+      onTap: () async {
         _saveRecentRecipe(item);
         FocusManager.instance.primaryFocus?.unfocus();
+        final recipeMap = {
+          'id': item['id'],
+          'title': title,
+          'calories': calories,
+          'protein': item['protein'] ?? 30.0,
+          'carbs': item['carbs'] ?? 20.0,
+          'fat': item['fat'] ?? 8.0,
+          'time': 20,
+          'cooking_time_min': 20,
+          if (item['ingredients'] != null) 'ingredients': item['ingredients'],
+          if (item['ingredientsText'] != null) 'ingredientsText': item['ingredientsText'],
+        };
+        final ok = await SmartFridgeScreen.ensureIngredientsBeforeCooking(context, recipeMap);
+        if (!ok || !mounted) return;
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => CookingTimerScreen(
-              recipe: {
-                'id': item['id'],
-                'title': title,
-                'calories': calories,
-                'protein': item['protein'] ?? 30.0,
-                'carbs': item['carbs'] ?? 20.0,
-                'fat': item['fat'] ?? 8.0,
-                'time': 20,
-                'cooking_time_min': 20,
-              },
-            ),
+            builder: (_) => CookingTimerScreen(recipe: recipeMap),
           ),
         );
       },
@@ -1025,16 +1054,16 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
               height: 44,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                color: isDark ? AppColorsDark.surface : AppColors.surfaceMuted,
                 border: Border.all(
-                  color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                  color: isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant,
                   width: 1,
                 ),
               ),
               child: Icon(
                 Icons.search_rounded,
                 size: 20,
-                color: isDark ? Colors.white : const Color(0xFF0F172A),
+                color: isDark ? Colors.white : AppColorsDark.background,
               ),
             ),
             const SizedBox(width: 12),
@@ -1049,7 +1078,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                     style: GoogleFonts.inter(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w700,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      color: isDark ? Colors.white : AppColorsDark.background,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -1059,7 +1088,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.inter(
                       fontSize: 12,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                      color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                     ),
                   ),
                 ],
@@ -1073,17 +1102,17 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                       width: 42,
                       height: 42,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
+                      errorBuilder: (_, _, _) => Container(
                         width: 42,
                         height: 42,
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                        color: isDark ? AppColorsDark.outline : AppColors.outline,
                         child: const Icon(Icons.restaurant, size: 18, color: Colors.grey),
                       ),
                     )
                   : Container(
                       width: 42,
                       height: 42,
-                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                      color: isDark ? AppColorsDark.outline : AppColors.outline,
                       child: const Icon(Icons.restaurant, size: 18, color: Colors.grey),
                     ),
             ),
@@ -1124,13 +1153,13 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
           children: [
             CircleAvatar(
               radius: 22,
-              backgroundColor: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+              backgroundColor: isDark ? AppColorsDark.outline : AppColors.outline,
               backgroundImage: (avatar != null && avatar.startsWith('http')) ? NetworkImage(avatar) : null,
               child: (avatar == null || !avatar.startsWith('http'))
                   ? Icon(
                       Icons.person_rounded,
                       size: 24,
-                      color: isDark ? Colors.white70 : const Color(0xFF64748B),
+                      color: isDark ? Colors.white70 : AppColors.textMuted,
                     )
                   : null,
             ),
@@ -1149,7 +1178,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                           style: GoogleFonts.inter(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
-                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            color: isDark ? Colors.white : AppColorsDark.background,
                           ),
                         ),
                       ),
@@ -1166,7 +1195,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.inter(
                       fontSize: 12.5,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                      color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                     ),
                   ),
                 ],
@@ -1196,35 +1225,157 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
         FocusManager.instance.primaryFocus?.unfocus();
       },
       child: Scaffold(
-        backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF),
         body: SafeArea(
           child: RefreshIndicator(
             onRefresh: _loadApiRecipes,
-            color: primaryAccent,
+            color: Theme.of(context).colorScheme.primary,
             child: CustomScrollView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               physics: const BouncingScrollPhysics(),
             slivers: [
-              // 1. THANH TÌM KIẾM TƯƠNG TÁC (Có nút Quay lại bên trái khi đang mở chế độ tìm kiếm)
+              if (_isLoadingRecipes)
+                SliverToBoxAdapter(
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              // 0. THANH CHUYỂN 2 TAB: CÔNG THỨC | BLOG (Đưa lên trên thanh tìm kiếm)
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Container(
+                  margin: const EdgeInsets.only(top: 4, bottom: 4),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: isDark ? Colors.white12 : AppColors.outline,
+                        width: 1,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() => _searchTabIndex = 0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: _searchTabIndex == 0
+                                      ? ((isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                                          ? Colors.white
+                                          : SettingsService.instance.currentColor)
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.notes_rounded,
+                                  size: 20,
+                                  color: _searchTabIndex == 0
+                                      ? ((isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                                          ? Colors.white
+                                          : SettingsService.instance.currentColor)
+                                      : (isDark ? AppColors.textMuted : AppColorsDark.textMuted),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Công thức',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: _searchTabIndex == 0 ? FontWeight.w700 : FontWeight.w500,
+                                    color: _searchTabIndex == 0
+                                        ? ((isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                                            ? Colors.white
+                                            : SettingsService.instance.currentColor)
+                                        : (isDark ? AppColors.textMuted : AppColorsDark.textMuted),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => setState(() => _searchTabIndex = 1),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: _searchTabIndex == 1
+                                      ? ((isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                                          ? Colors.white
+                                          : SettingsService.instance.currentColor)
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 20,
+                                  color: _searchTabIndex == 1
+                                      ? ((isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                                          ? Colors.white
+                                          : SettingsService.instance.currentColor)
+                                      : (isDark ? AppColors.textMuted : AppColorsDark.textMuted),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Blog',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: _searchTabIndex == 1 ? FontWeight.w700 : FontWeight.w500,
+                                    color: _searchTabIndex == 1
+                                        ? ((isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                                            ? Colors.white
+                                            : SettingsService.instance.currentColor)
+                                        : (isDark ? AppColors.textMuted : AppColorsDark.textMuted),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // 1. THANH TÌM KIẾM TƯƠNG TÁC + NÚT BỘ LỌC BÊN PHẢI
+              SliverToBoxAdapter(
+                child: AppEntrance(
+                  child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    AppSpacing.sm,
+                    AppSpacing.md,
+                    AppSpacing.xs,
+                  ),
                   child: Row(
                     children: [
                       if (_isSuggesting) ...[
-                        GestureDetector(
-                          onTap: () {
+                        IconButton(
+                          tooltip: 'Quay lại',
+                          onPressed: () {
                             FocusManager.instance.primaryFocus?.unfocus();
                             _searchController.clear();
                             setState(() => _isSuggesting = false);
                           },
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 10),
-                            child: Icon(
-                              Icons.arrow_back_rounded,
-                              size: 26,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
-                            ),
+                          icon: Icon(
+                            Icons.arrow_back_rounded,
+                            color: Theme.of(context).colorScheme.onSurface,
                           ),
                         ),
                       ],
@@ -1232,10 +1383,10 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                         child: Container(
                           height: 46,
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE),
+                            color: isDark ? AppColorsDark.surface : AppColors.surfaceVariant,
                             borderRadius: BorderRadius.circular(24),
                             border: Border.all(
-                              color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                              color: isDark ? AppColorsDark.outline : AppColors.outline,
                               width: 1,
                             ),
                           ),
@@ -1244,7 +1395,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                             children: [
                               Icon(
                                 Icons.search_rounded,
-                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                                color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                                 size: 20,
                               ),
                               const SizedBox(width: 10),
@@ -1260,9 +1411,13 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                                     hintText: 'Tìm kiếm công thức, món ăn, gymer...',
                                     hintStyle: GoogleFonts.inter(
                                       fontSize: 14,
-                                      color: isDark ? const Color(0xFF64748B) : const Color(0xFF5B5F63),
+                                      color: isDark ? AppColors.textMuted : AppColors.onSurfaceVariant,
                                     ),
+                                    filled: false,
                                     border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    contentPadding: EdgeInsets.zero,
                                     isDense: true,
                                   ),
                                   onTap: () {
@@ -1272,13 +1427,11 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                                   },
                                   onChanged: (val) {
                                     _searchDebounce?.cancel();
-                                    _searchDebounce = Timer(const Duration(milliseconds: 100), () {
-                                      if (mounted) {
-                                        setState(() {
-                                          _isSuggesting = true;
-                                        });
-                                      }
-                                    });
+                                    if (mounted) {
+                                      setState(() {
+                                        _isSuggesting = true;
+                                      });
+                                    }
                                   },
                                   onSubmitted: (_) {
                                     FocusManager.instance.primaryFocus?.unfocus();
@@ -1295,17 +1448,110 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                                   child: Icon(
                                     Icons.close_rounded,
                                     size: 18,
-                                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                                   ),
                                 ),
                             ],
                           ),
                         ),
                       ),
+                      const SizedBox(width: 8),
+                      Builder(
+                        builder: (_) {
+                          final activeCount = (_sortMode != SearchSortMode.relevance ? 1 : 0) +
+                              (_selectedMacroFilter != 'Tất cả' ? 1 : 0);
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () {
+                                  FocusManager.instance.primaryFocus?.unfocus();
+                                  _showSearchFilterSheet(isDark);
+                                },
+                                child: Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: activeCount > 0
+                                        ? SettingsService.instance.currentColor
+                                        : (isDark ? AppColorsDark.surface : AppColors.surfaceVariant),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: activeCount > 0
+                                          ? Colors.transparent
+                                          : (isDark ? AppColorsDark.outline : AppColors.outline),
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.tune_rounded,
+                                    size: 20,
+                                    color: activeCount > 0
+                                        ? SettingsService.instance.currentOnColor
+                                        : (isDark ? Colors.white : AppColors.onSurface),
+                                  ),
+                                ),
+                              ),
+                              if (activeCount > 0)
+                                Positioned(
+                                  top: -4,
+                                  right: -4,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: Colors.deepOrange,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      '$activeCount',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
+                ),
               ),
+
+              // CÁC BỘ LỌC ĐANG DÙNG (Chỉ hiện sau khi người dùng tick chọn)
+              if (_sortMode != SearchSortMode.relevance || _selectedMacroFilter != 'Tất cả')
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          if (_sortMode != SearchSortMode.relevance)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: _buildActiveFilterChip(
+                                label: _sortMode == SearchSortMode.latest ? '🕒 Mới nhất' : '🔥 Độ hot',
+                                onRemove: () => setState(() => _sortMode = SearchSortMode.relevance),
+                                isDark: isDark,
+                              ),
+                            ),
+                          if (_selectedMacroFilter != 'Tất cả')
+                            _buildActiveFilterChip(
+                              label: _selectedMacroFilter,
+                              onRemove: () => setState(() => _selectedMacroFilter = 'Tất cả'),
+                              isDark: isDark,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
 
               // DANH SÁCH ĐỀ XUẤT NHANH KHI CHỌN VÀO THANH TÌM KIẾM (Chuẩn Instagram / TikTok như Ảnh mẫu)
               if (_isSuggesting) ...[
@@ -1323,18 +1569,20 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                             : (_recentBlogs.isNotEmpty ? _recentBlogs : _blogAccounts).length,
                       ),
                     ),
-                  if ((_recentRecipes.isNotEmpty ? _recentRecipes : _results).isNotEmpty)
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) {
-                          final recs = _recentRecipes.isNotEmpty ? _recentRecipes : _results;
-                          return _buildRecipeSuggestionTile(recs[index], isDark);
-                        },
-                        childCount: (_recentRecipes.isNotEmpty ? _recentRecipes : _results).length > 6
-                            ? 6
-                            : (_recentRecipes.isNotEmpty ? _recentRecipes : _results).length,
-                      ),
-                    ),
+                  if ((_recentRecipes.isNotEmpty ? _recentRecipes : _results)
+                      .where((item) => !_hasAllergyWarning(item))
+                      .isNotEmpty)
+                    (() {
+                      final safeRecs = (_recentRecipes.isNotEmpty ? _recentRecipes : _results)
+                          .where((item) => !_hasAllergyWarning(item))
+                          .toList();
+                      return SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) => _buildRecipeSuggestionTile(safeRecs[index], isDark),
+                          childCount: safeRecs.length > 6 ? 6 : safeRecs.length,
+                        ),
+                      );
+                    })(),
                 ] else ...[
                   // KHI ĐANG GÕ TỪ KHÓA: Đề xuất công thức trùng tên ở trên + tài khoản Blog trùng tên ở dưới
                   if (_filteredResults.isNotEmpty)
@@ -1380,225 +1628,6 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                   ),
                 ],
               ] else ...[
-              // 1.5 THANH CHUYỂN 2 TAB: TRÁI (TÌM KIẾM CÔNG THỨC) | PHẢI (TÌM KIẾM BLOG)
-              SliverToBoxAdapter(
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-                        width: 1,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => setState(() => _searchTabIndex = 0),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  color: _searchTabIndex == 0
-                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                      : Colors.transparent,
-                                  width: 2.5,
-                                ),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.notes_rounded,
-                                  size: 22,
-                                  color: _searchTabIndex == 0
-                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                      : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Công thức',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    fontWeight: _searchTabIndex == 0 ? FontWeight.w700 : FontWeight.w500,
-                                    color: _searchTabIndex == 0
-                                        ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => setState(() => _searchTabIndex = 1),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  color: _searchTabIndex == 1
-                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                      : Colors.transparent,
-                                  width: 2.5,
-                                ),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.person_outline_rounded,
-                                  size: 22,
-                                  color: _searchTabIndex == 1
-                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                      : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Blog',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    fontWeight: _searchTabIndex == 1 ? FontWeight.w700 : FontWeight.w500,
-                                    color: _searchTabIndex == 1
-                                        ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // 2. AI K-MEANS INTENT BADGE (Khi người dùng gõ tìm kiếm hoặc chọn gợi ý)
-              if (_searchController.text.trim().isNotEmpty || _selectedSuggestion.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                    child: Builder(
-                      builder: (context) {
-                        final activeQ = _searchController.text.trim().isNotEmpty
-                            ? _searchController.text.trim()
-                            : _selectedSuggestion;
-                        final intentInfo = KMeansIntentClassifier.classifyIntent(activeQ);
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isDark ? const Color(0xFF3B82F6).withValues(alpha: 0.3) : const Color(0xFFBFDBFE),
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.auto_awesome, color: Color(0xFF3B82F6), size: 15),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: RichText(
-                                  text: TextSpan(
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11.5,
-                                      color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E3A8A),
-                                    ),
-                                    children: [
-                                      const TextSpan(text: 'AI K-Means phân loại: '),
-                                      TextSpan(
-                                        text: intentInfo['label'],
-                                        style: const TextStyle(fontWeight: FontWeight.bold),
-                                      ),
-                                      TextSpan(
-                                        text: ' • ${(intentInfo['confidence'] * 100).toInt()}% độ chuẩn',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-
-              // 3. TÙY CHỌN SẮP XẾP: LIÊN QUAN NHẤT (MẶC ĐỊNH) | MỚI NHẤT | ĐỘ HOT
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                  child: Row(
-                    children: [
-                      _buildSortOption(SearchSortMode.relevance, '✨ Liên quan', isDark),
-                      const SizedBox(width: 8),
-                      _buildSortOption(SearchSortMode.latest, '🕒 Mới nhất', isDark),
-                      const SizedBox(width: 8),
-                      _buildSortOption(SearchSortMode.hot, '🔥 Độ hot', isDark),
-                    ],
-                  ),
-                ),
-              ),
-
-              // 3. BỘ LỌC MACRO & THỜI GIAN (Macro & Time Filter Pill Badges)
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 36,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _macroFilters.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final filter = _macroFilters[index];
-                      final isSelected = _selectedMacroFilter == filter;
-                      return GestureDetector(
-                        onTap: () {
-                          FocusManager.instance.primaryFocus?.unfocus();
-                          setState(() {
-                            _selectedMacroFilter = isSelected ? 'Tất cả' : filter;
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? (isDark ? Colors.white : const Color(0xFF000000))
-                                : (isDark ? const Color(0xFF1E293B) : const Color(0xFFE0E9F2)),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            filter,
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: isSelected
-                                  ? (isDark ? const Color(0xFF0F172A) : Colors.white)
-                                  : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF5B5F63)),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-
               // 4. GỢI Ý GYMER THỊNH HÀNH (Trending / Gym Suggestions)
               SliverToBoxAdapter(
                 child: Padding(
@@ -1611,7 +1640,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                           Icon(
                             Icons.trending_up_rounded,
                             size: 16,
-                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                            color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                           ),
                           const SizedBox(width: 6),
                           Text(
@@ -1620,51 +1649,57 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.8,
-                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                              color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: _gymSuggestions.map((sug) {
-                          final isSelected = _selectedSuggestion == sug;
-                          return GestureDetector(
-                            onTap: () {
-                              FocusManager.instance.primaryFocus?.unfocus();
-                              setState(() {
-                                _selectedSuggestion = isSelected ? '' : sug;
-                              });
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? (isDark ? Colors.white : const Color(0xFF000000))
-                                    : (isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE)),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
+                      SizedBox(
+                        height: 34,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _gymSuggestions.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, idx) {
+                            final sug = _gymSuggestions[idx];
+                            final isSelected = _selectedSuggestion == sug;
+                            return GestureDetector(
+                              onTap: () {
+                                FocusManager.instance.primaryFocus?.unfocus();
+                                setState(() {
+                                  _selectedSuggestion = isSelected ? '' : sug;
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
                                   color: isSelected
-                                      ? Colors.transparent
-                                      : (isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2)),
-                                  width: 1,
+                                      ? SettingsService.instance.currentColor
+                                      : (isDark ? AppColorsDark.surface : AppColors.surfaceVariant),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? Colors.transparent
+                                        : (isDark ? AppColorsDark.outline : AppColors.outline),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Text(
+                                  sug,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: isSelected
+                                        ? SettingsService.instance.currentOnColor
+                                        : (isDark ? AppColorsDark.onSurfaceVariant : AppColorsDark.background),
+                                  ),
                                 ),
                               ),
-                              child: Text(
-                                sug,
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: isSelected
-                                      ? (isDark ? const Color(0xFF0F172A) : Colors.white)
-                                      : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF0F172A)),
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
+                            );
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -1678,10 +1713,10 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                   child: Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE),
+                      color: isDark ? AppColorsDark.surface : AppColors.surfaceVariant,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                        color: isDark ? AppColorsDark.outline : AppColors.outline,
                         width: 1,
                       ),
                     ),
@@ -1691,10 +1726,14 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                           width: 42,
                           height: 42,
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF0F172A) : const Color(0xFF000000),
+                            color: SettingsService.instance.currentColor,
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 22),
+                          child: Icon(
+                            Icons.qr_code_scanner_rounded,
+                            color: SettingsService.instance.currentOnColor,
+                            size: 22,
+                          ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -1703,7 +1742,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                             style: GoogleFonts.inter(
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              color: isDark ? Colors.white : AppColorsDark.background,
                             ),
                           ),
                         ),
@@ -1716,8 +1755,8 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                             );
                           },
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: isDark ? Colors.white : const Color(0xFF000000),
-                            foregroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+                            backgroundColor: SettingsService.instance.currentColor,
+                            foregroundColor: SettingsService.instance.currentOnColor,
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             elevation: 0,
@@ -1729,28 +1768,6 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                         ),
                       ],
                     ),
-                  ),
-                ),
-              ),
-
-              // 6. THÔNG TIN SỐ LƯỢNG KẾT QUẢ (Đã xóa dòng SẮP XẾP: PHÙ HỢP Ý ĐỊNH (K-MEANS) theo Yêu cầu 1)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Text(
-                        _isFiltering
-                            ? '${_filteredResults.length} kết quả'
-                            : 'Hiển thị ${_displayedResults.length} / ${_filteredResults.length} công thức',
-                        style: GoogleFonts.inter(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
-                        ),
-                      ),
-                    ],
                   ),
                 ),
               ),
@@ -1767,7 +1784,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                           style: GoogleFonts.inter(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                            color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                           ),
                         ),
                       ),
@@ -1782,7 +1799,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                         style: GoogleFonts.inter(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
-                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          color: isDark ? Colors.white : AppColorsDark.background,
                         ),
                       ),
                     ),
@@ -1808,7 +1825,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                             style: GoogleFonts.inter(
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                              color: isDark ? Colors.white : AppColorsDark.background,
                             ),
                           ),
                           if (_matchingBlogAccounts.length > 3)
@@ -1841,7 +1858,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                         style: GoogleFonts.inter(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
-                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          color: isDark ? Colors.white : AppColorsDark.background,
                         ),
                       ),
                     ),
@@ -1858,7 +1875,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                             Icon(
                               Icons.search_off_rounded,
                               size: 48,
-                              color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                              color: isDark ? const Color(0xFF475569) : AppColorsDark.onSurfaceVariant,
                             ),
                             const SizedBox(height: 12),
                             Text(
@@ -1866,7 +1883,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                               style: GoogleFonts.inter(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63),
+                                color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                               ),
                             ),
                           ],
@@ -1896,46 +1913,215 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
     );
   }
 
-  Widget _buildSortOption(SearchSortMode mode, String label, bool isDark) {
-    final isSelected = _sortMode == mode;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          FocusManager.instance.primaryFocus?.unfocus();
-          setState(() {
-            _sortMode = mode;
-          });
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: isSelected
-                ? (isDark ? const Color(0xFF0F172A) : const Color(0xFF000000))
-                : (isDark ? const Color(0xFF1E293B) : const Color(0xFFE6EFF8)),
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Text(
+  Widget _buildActiveFilterChip({
+    required String label,
+    required VoidCallback onRemove,
+    required bool isDark,
+  }) {
+    final primaryColor = SettingsService.instance.currentColor;
+    final onPrimary = SettingsService.instance.currentOnColor;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: primaryColor,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
             label,
             style: GoogleFonts.inter(
               fontSize: 11.5,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-              color: isSelected
-                  ? Colors.white
-                  : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF5B5F63)),
+              fontWeight: FontWeight.w700,
+              color: onPrimary,
             ),
           ),
-        ),
+          const SizedBox(width: 5),
+          GestureDetector(
+            onTap: onRemove,
+            child: Icon(Icons.close_rounded, size: 14, color: onPrimary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSearchFilterSheet(bool isDark) {
+    var tempSort = _sortMode;
+    var tempMacro = _selectedMacroFilter;
+    final primaryColor = SettingsService.instance.currentColor;
+    final onPrimary = SettingsService.instance.currentOnColor;
+
+    final sortItems = <Map<String, dynamic>>[
+      {'mode': SearchSortMode.relevance, 'label': '✨ Liên quan nhất'},
+      {'mode': SearchSortMode.latest, 'label': '🕒 Mới nhất'},
+      {'mode': SearchSortMode.hot, 'label': '🔥 Độ hot'},
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final bottomPad = MediaQuery.of(sheetCtx).padding.bottom;
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + bottomPad),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white24 : Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Icon(Icons.tune_rounded, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Bộ lọc & Sắp xếp',
+                          style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setSheetState(() {
+                            tempSort = SearchSortMode.relevance;
+                            tempMacro = 'Tất cả';
+                          });
+                        },
+                        child: const Text('Đặt lại'),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(sheetCtx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'SẮP XẾP THEO',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                      color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ...sortItems.map((item) {
+                    final mode = item['mode'] as SearchSortMode;
+                    final label = item['label'] as String;
+                    final checked = tempSort == mode;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setSheetState(() => tempSort = mode),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                label,
+                                style: GoogleFonts.inter(
+                                  fontSize: 13.5,
+                                  fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              checked ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                              size: 20,
+                              color: checked ? primaryColor : (isDark ? Colors.white38 : Colors.grey),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 12),
+                  Text(
+                    'CHẾ ĐỘ DINH DƯỠNG & THỜI GIAN',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                      color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ..._macroFilters.map((filter) {
+                    final checked = tempMacro == filter;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setSheetState(() => tempMacro = filter),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                filter,
+                                style: GoogleFonts.inter(
+                                  fontSize: 13.5,
+                                  fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                              size: 20,
+                              color: checked ? primaryColor : (isDark ? Colors.white38 : Colors.grey),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: onPrimary,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        elevation: 0,
+                      ),
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: Text(
+                        'Áp dụng bộ lọc',
+                        style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w800),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _sortMode = tempSort;
+                          _selectedMacroFilter = tempMacro;
+                        });
+                        Navigator.pop(sheetCtx);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1949,39 +2135,41 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
     final fat = item['fat'] ?? 8.0;
     final time = item['time'] ?? '15 phút';
     final badge = item['badge'] ?? 'FITNESS';
-    final badgeColor = item['badgeColor'] as Color? ?? const Color(0xFF10B981);
+    final badgeColor = item['badgeColor'] as Color? ?? AppColors.success;
     final image = item['image'] as String?;
     final likes = (item['likes'] as num?)?.toInt() ?? 0;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: GestureDetector(
-        onTap: () {
-          // Mở màn hình nấu ăn Cooking Timer
+        onTap: () async {
+          final recipeMap = {
+            'id': item['id'],
+            'title': title,
+            'calories': calories,
+            'protein': protein,
+            'carbs': carbs,
+            'fat': fat,
+            'time': 20,
+            'cooking_time_min': 20,
+            if (item['ingredients'] != null) 'ingredients': item['ingredients'],
+            if (item['ingredientsText'] != null) 'ingredientsText': item['ingredientsText'],
+          };
+          final ok = await SmartFridgeScreen.ensureIngredientsBeforeCooking(context, recipeMap);
+          if (!ok || !mounted) return;
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => CookingTimerScreen(
-                recipe: {
-                  'id': item['id'],
-                  'title': title,
-                  'calories': calories,
-                  'protein': protein,
-                  'carbs': carbs,
-                  'fat': fat,
-                  'time': 20,
-                  'cooking_time_min': 20,
-                },
-              ),
+              builder: (_) => CookingTimerScreen(recipe: recipeMap),
             ),
           );
         },
         child: Container(
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF),
+            color: isDark ? AppColorsDark.surface : const Color(0xFFFFFFFF),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+              color: isDark ? AppColorsDark.outline : AppColors.outline,
               width: 1,
             ),
             boxShadow: [
@@ -2004,18 +2192,19 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                         image,
                         width: 90,
                         height: 90,
+                        cacheWidth: 270,
                         fit: BoxFit.cover,
                         errorBuilder: (context, error, stackTrace) => Container(
                           width: 90,
                           height: 90,
-                          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                          color: isDark ? AppColorsDark.outline : AppColors.outline,
                           child: const Icon(Icons.restaurant, color: Colors.grey),
                         ),
                       )
                     : Container(
                         width: 90,
                         height: 90,
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                        color: isDark ? AppColorsDark.outline : AppColors.outline,
                         child: const Icon(Icons.restaurant, color: Colors.grey),
                       ),
               ),
@@ -2073,7 +2262,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                             decoration: BoxDecoration(
-                              color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                              color: isDark ? Colors.white10 : AppColors.surfaceMuted,
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
@@ -2083,7 +2272,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                               style: GoogleFonts.inter(
                                 fontSize: 8.5,
                                 fontWeight: FontWeight.w600,
-                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                               ),
                             ),
                           ),
@@ -2100,7 +2289,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                               style: GoogleFonts.inter(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w600,
-                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                               ),
                             ),
                             if (time.isNotEmpty) ...[
@@ -2112,7 +2301,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                                 style: GoogleFonts.inter(
                                   fontSize: 8.5,
                                   fontWeight: FontWeight.w500,
-                                  color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                                  color: isDark ? AppColors.textMuted : AppColorsDark.textMuted,
                                 ),
                               ),
                             ],
@@ -2129,7 +2318,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                       style: GoogleFonts.inter(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
-                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        color: isDark ? Colors.white : AppColorsDark.background,
                         height: 1.25,
                       ),
                     ),
@@ -2161,7 +2350,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                               style: GoogleFonts.inter(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
-                                color: const Color(0xFF3B82F6),
+                                color: AppColors.macroCarbs,
                               ),
                             ),
                           ],
@@ -2174,10 +2363,114 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
                       spacing: 4,
                       runSpacing: 4,
                       children: [
-                        _buildMacroPill('$calories kcal', isDark ? Colors.white70 : const Color(0xFF0F172A), isDark),
-                        _buildMacroPill('${protein}g đạm', const Color(0xFF10B981), isDark),
-                        _buildMacroPill('${carbs}g carb', const Color(0xFF3B82F6), isDark),
+                        _buildMacroPill('$calories kcal', isDark ? Colors.white70 : AppColorsDark.background, isDark),
+                        _buildMacroPill('${protein}g đạm', AppColors.success, isDark),
+                        _buildMacroPill('${carbs}g carb', AppColors.macroCarbs, isDark),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    // Hành động nhanh từ Blog: + Vào bữa | Nấu ngay | Lưu yêu thích
+                    AnimatedBuilder(
+                      animation: RecipeBookmarkService.instance,
+                      builder: (context, _) {
+                        final recipePayload = {
+                          'id': item['id'],
+                          'title': title,
+                          'kcal': calories,
+                          'calories': calories,
+                          'protein': protein,
+                          'carbs': carbs,
+                          'fat': fat,
+                          'time': 20,
+                          'cooking_time_min': 20,
+                          if (item['ingredients'] != null) 'ingredients': item['ingredients'],
+                          if (item['ingredientsText'] != null) 'ingredientsText': item['ingredientsText'],
+                          if (image != null) 'image': image,
+                        };
+                        final isFav = RecipeBookmarkService.instance.isFavorite(recipePayload);
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => AddToMealPlanSheet.show(context, recipe: recipePayload),
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.35)),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: const [
+                                      Icon(Icons.calendar_month_rounded, size: 13, color: AppColors.primary),
+                                      SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          '+ Vào bữa',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            InkWell(
+                              onTap: () async {
+                                final ok = await SmartFridgeScreen.ensureIngredientsBeforeCooking(context, recipePayload);
+                                if (!ok || !mounted) return;
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => CookingTimerScreen(recipe: recipePayload),
+                                  ),
+                                );
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F766E),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Text(
+                                  'Nấu ngay',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            InkWell(
+                              onTap: () async {
+                                final added = await RecipeBookmarkService.instance.toggleFavorite(recipePayload);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(added ? '❤️ Đã lưu "$title" vào Yêu thích!' : 'Đã bỏ lưu "$title".'),
+                                      behavior: SnackBarBehavior.floating,
+                                      duration: const Duration(seconds: 1),
+                                    ),
+                                  );
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Padding(
+                                padding: const EdgeInsets.all(5),
+                                child: Icon(
+                                  isFav ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                                  size: 18,
+                                  color: isFav ? AppColors.primary : (isDark ? Colors.white70 : Colors.grey[600]),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -2193,7 +2486,7 @@ class _SearchExploreScreenState extends State<SearchExploreScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+        color: isDark ? AppColorsDark.background : AppColors.surfaceMuted,
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(

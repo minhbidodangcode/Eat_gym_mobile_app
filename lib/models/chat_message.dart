@@ -7,6 +7,7 @@ enum ChatMessageType {
   inventorySummary,
   mealPlanProposal,
   interactiveQuestionnaire,
+  rebalanceProposal,
 }
 
 class ChatMessage {
@@ -20,6 +21,7 @@ class ChatMessage {
   final List<Map<String, dynamic>>? inventoryItems;
   final Map<String, dynamic>? mealPlanData;
   final Map<String, dynamic>? questionnaireData;
+  final Map<String, dynamic>? rebalanceData;
   bool isActionDone;
 
   ChatMessage({
@@ -33,6 +35,7 @@ class ChatMessage {
     this.inventoryItems,
     this.mealPlanData,
     this.questionnaireData,
+    this.rebalanceData,
     this.isActionDone = false,
   });
 
@@ -109,6 +112,20 @@ class ChatMessage {
       timestamp: DateTime.now(),
       type: ChatMessageType.mealPlanProposal,
       mealPlanData: mealPlanData,
+    );
+  }
+
+  factory ChatMessage.botRebalance({
+    required String text,
+    required Map<String, dynamic> rebalanceData,
+  }) {
+    return ChatMessage(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      text: text,
+      isUser: false,
+      timestamp: DateTime.now(),
+      type: ChatMessageType.rebalanceProposal,
+      rebalanceData: rebalanceData,
     );
   }
 }

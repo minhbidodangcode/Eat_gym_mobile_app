@@ -1,24 +1,35 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
 import '../models/chat_message.dart';
+import '../services/ai/calorie_rebalance_service.dart';
+import '../services/ai/cooking_voice_assistant_service.dart';
 import '../services/ai/nutrigym_chat_service.dart';
 import '../services/ai/ingredient_normalizer.dart';
 import '../services/api_service.dart';
 import '../services/meal_plan_service.dart';
+import '../services/settings_service.dart';
+import '../widgets/shopping_cart_sheet.dart';
 import '../main.dart'; // Để truy cập CameraScanContent.sessionIngredients
+import 'meal_prep_batch_cook_screen.dart';
 import 'meal_prep_screen.dart';
 import 'weekly_meal_planner_screen.dart';
 
 class NutriGymChatbotScreen extends StatefulWidget {
   static List<ChatMessage> sessionMessages = [];
+  final bool startWithRebalancePrompt;
 
-  const NutriGymChatbotScreen({super.key});
+  const NutriGymChatbotScreen({
+    super.key,
+    this.startWithRebalancePrompt = false,
+  });
 
   @override
   State<NutriGymChatbotScreen> createState() => _NutriGymChatbotScreenState();
@@ -31,8 +42,10 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
 
   bool _isTyping = false;
   late stt.SpeechToText _speech;
+  final FlutterTts _tts = FlutterTts();
   bool _isListening = false;
   bool _speechEnabled = false;
+  bool _voiceReplyEnabled = false;
   String _liveTranscript = '';
 
   late AnimationController _pulseController;
@@ -40,16 +53,16 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
 
   static final List<Map<String, String>> quickQuestionCards = [
     {
-      'icon': '🍱',
-      'title': 'Lên lịch Meal Prep',
-      'subtitle': 'Tùy chỉnh mục tiêu, bệnh lý, dị ứng, số ngày và chế độ nấu',
-      'prompt': 'Lên lịch Meal Prep',
+      'icon': '⚖️',
+      'title': 'Bù trừ Calo',
+      'subtitle': 'Báo món ăn ngoài hoặc ăn thêm để AI tự cân đối lại các bữa còn lại',
+      'prompt': 'Bù trừ Calo',
     },
     {
-      'icon': '🥗',
-      'title': 'Lập thực đơn theo mục tiêu',
-      'subtitle': 'Thiết kế thực đơn tăng cơ giảm mỡ chuẩn khoa học',
-      'prompt': 'Lập thực đơn theo mục tiêu',
+      'icon': '🍱',
+      'title': 'Lên lịch Meal Prep theo mục tiêu',
+      'subtitle': 'Tự động lấy mục tiêu từ Hồ sơ cá nhân, tùy chỉnh số ngày & số món/bữa',
+      'prompt': 'Lên lịch Meal Prep theo mục tiêu',
     },
     {
       'icon': '🥩',
@@ -84,8 +97,8 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
   ];
 
   final List<String> _quickPrompts = [
-    '🍱 Lên lịch Meal Prep',
-    '🥗 Lập thực đơn theo mục tiêu',
+    '⚖️ Bù trừ Calo',
+    '🍱 Lên lịch Meal Prep theo mục tiêu',
     '🥩 Thực phẩm giàu đạm nhất',
     '💪 Cần bao nhiêu protein/ngày?',
     '⚡ Ăn gì trước khi tập?',
@@ -110,6 +123,19 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     if (_messages.isEmpty) {
       _addInitialBotGreeting();
     }
+    if (widget.startWithRebalancePrompt) {
+      _messages.add(
+        ChatMessage.botText(
+          '⚖️ **Chế độ Bù Trừ Calo Tự Động (Dynamic Rebalancing)**\n\n'
+          'Hãy nhắn cho tôi biết bạn vừa ăn món gì hoặc ăn thêm gì ngoài thực đơn, ví dụ:\n'
+          '• *"Buổi trưa nay tôi ăn bún bò"*\n'
+          '• *"Chiều tôi ăn thêm 1 cái bánh quy 213kcal"*\n'
+          '• *"Tối nay lỡ ăn lẩu 900kcal"*\n\n'
+          'Tôi sẽ tự động tính toán lại **các bữa còn lại trong ngày** và **1–2 ngày tiếp theo** để luôn bám sát mục tiêu của bạn!',
+        ),
+      );
+      _scrollToBottom();
+    }
   }
 
   @override
@@ -118,7 +144,21 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     _textController.dispose();
     _scrollController.dispose();
     _speech.stop();
+    _tts.stop();
     super.dispose();
+  }
+
+  Future<void> _speakBotReply(String text) async {
+    if (!_voiceReplyEnabled) return;
+    final clean = CookingVoiceAssistantHelper.cleanForSpeech(text);
+    if (clean.isEmpty) return;
+    try {
+      await _speech.stop();
+      await _tts.setLanguage('vi-VN');
+      await _tts.setSpeechRate(0.52);
+      await _tts.stop();
+      await _tts.speak(clean);
+    } catch (_) {}
   }
 
   Future<void> _initSpeech() async {
@@ -210,24 +250,48 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     final rawText = text.trim();
     if (rawText.isEmpty && customMealPlanOptions == null) return;
 
-    if (customMealPlanOptions == null &&
-        (rawText.toLowerCase().contains('lên lịch meal prep') ||
-         rawText.toLowerCase().contains('tùy chọn meal prep') ||
-         rawText.toLowerCase().contains('meal prep') ||
-         rawText.toLowerCase().contains('lập thực đơn theo mục tiêu') ||
-         rawText.toLowerCase().contains('lập thực đơn mới theo mục tiêu') ||
-         rawText.toLowerCase().contains('thực đơn theo mục tiêu') ||
-         rawText.toLowerCase().contains('tùy chọn lập') ||
-         rawText.toLowerCase().contains('carb cycling') ||
-         rawText.toLowerCase().contains('lập meal prep') ||
-         rawText.toLowerCase().contains('lập kế hoạch meal prep'))) {
-      _startMealPlanInteractiveQuestionnaire(rawText);
-      return;
-    }
-
     // Bỏ emoji ở đầu nếu bấm từ gợi ý câu hỏi để truy vấn AI sạch và chuẩn xác
     final cleaned = rawText.replaceFirst(RegExp(r'^[^\w\s\dÀ-ỹ]+'), '').trim();
     final actualQuery = cleaned.isNotEmpty ? cleaned : rawText;
+    final lowerQuery = actualQuery.toLowerCase();
+
+    // Bù trừ Calo: hỏi người dùng đã ăn món gì vào buổi nào hôm nay
+    if (customMealPlanOptions == null &&
+        (lowerQuery == 'bù trừ calo' || lowerQuery == 'bù trừ')) {
+      _textController.clear();
+      const promptAsk =
+          '⚖️ **Bù trừ Calo thông minh**\n\n'
+          'Bạn đã ăn món gì (hoặc ăn thêm món gì) vào **buổi nào hôm nay** để tôi tính toán bù trừ?\n'
+          '• VD: *"Trưa nay tôi ăn 1 tô bún bò"*\n'
+          '• VD: *"Chiều tôi ăn thêm 1 cái bánh quy 213kcal"*\n\n'
+          'Hãy nhập tên món & buổi ăn (hoặc bấm micro nói) để tôi tự động cân đối lại các bữa còn lại cho bạn!';
+      setState(() {
+        _messages.add(ChatMessage.user(rawText));
+        _messages.add(ChatMessage.botText(promptAsk));
+      });
+      _scrollToBottom();
+      if (_voiceReplyEnabled) {
+        _speakBotReply(promptAsk);
+      }
+      return;
+    }
+
+    // Phần tùy chọn Lập Meal Prep hiển thị từng phần trên chat (không mở bottom sheet)
+    if (customMealPlanOptions == null &&
+        (lowerQuery.contains('lên lịch meal prep') ||
+         lowerQuery.contains('tùy chọn meal prep') ||
+         lowerQuery.contains('meal prep') ||
+         lowerQuery.contains('lập thực đơn theo mục tiêu') ||
+         lowerQuery.contains('lập thực đơn mới theo mục tiêu') ||
+         lowerQuery.contains('thực đơn theo mục tiêu') ||
+         lowerQuery.contains('tùy chọn lập') ||
+         lowerQuery.contains('carb cycling') ||
+         lowerQuery.contains('lập meal prep') ||
+         lowerQuery.contains('lập kế hoạch meal prep'))) {
+      _textController.clear();
+      await _startMealPlanInteractiveQuestionnaire(rawText);
+      return;
+    }
 
     _textController.clear();
 
@@ -250,7 +314,225 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
         _messages.add(botResponse);
       });
       _scrollToBottom();
+      if (_voiceReplyEnabled) {
+        _speakBotReply(botResponse.text);
+      }
     }
+  }
+
+  Future<void> _addShoppingListToCart(List<dynamic> shoppingList) async {
+    final shortfallItems = shoppingList.where((item) {
+      if (item is Map) {
+        return (item['isShortfall'] == true) || ((item['toBuy'] ?? 0) > 0);
+      }
+      return false;
+    }).toList();
+    final itemsToUse = shortfallItems.isNotEmpty ? shortfallItems : shoppingList;
+
+    final itemsPayload = <Map<String, String>>[];
+    for (final it in itemsToUse) {
+      if (it is Map) {
+        final rawName = (it['name'] ?? '').toString().trim();
+        final name = IngredientNormalizer.canonicalizeName(
+          IngredientNormalizer.toRawGroceryIngredient(rawName),
+        );
+        final num? amtNum = (it['toBuy'] as num?) ?? (it['needed'] as num?);
+        if (name.isEmpty ||
+            IngredientNormalizer.isFinishedDishName(name) ||
+            (amtNum != null && amtNum <= 0)) {
+          continue;
+        }
+        final amt = amtNum != null ? '${amtNum.round()}' : '';
+        final unit = (it['unit'] ?? 'g').toString().trim();
+        itemsPayload.add({
+          'name': name,
+          'amount': amt.isNotEmpty ? '$amt$unit' : '',
+        });
+      } else {
+        final name = IngredientNormalizer.canonicalizeName(
+          IngredientNormalizer.toRawGroceryIngredient(it.toString().trim()),
+        );
+        if (name.isNotEmpty && !IngredientNormalizer.isFinishedDishName(name)) {
+          itemsPayload.add({'name': name, 'amount': ''});
+        }
+      }
+    }
+
+    await ShoppingCartSheet.addItemsToCart(itemsPayload);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('🛒 Đã thêm ${itemsPayload.length} nguyên liệu vào Danh sách đi chợ!'),
+          backgroundColor: AppColors.primary,
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'XEM GIỎ',
+            textColor: Colors.white,
+            onPressed: () => ShoppingCartSheet.show(context),
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Render nội dung Markdown (***đậm nghiêng***, **in đậm**, *in nghiêng*, `code`, ### tiêu đề, gạch đầu dòng)
+  /// thành chữ đẹp mắt, tuyệt đối không để sót dấu ** hay *** thô trên màn hình.
+  Widget _buildFormattedBotText(String rawText, bool isDark) {
+    final textColor = isDark ? Colors.white.withValues(alpha: 0.92) : AppColors.onSurface;
+    final mutedColor = isDark ? Colors.white70 : AppColors.onSurfaceVariant;
+    final accentColor = isDark ? const Color(0xFF34D399) : AppColors.primary;
+    // Chuẩn hóa nếu **...** bị ngắt xuống dòng
+    final normalized = rawText.trim().replaceAll('\r\n', '\n');
+    final lines = normalized.split('\n');
+
+    String cleanStrayMarkdown(String s) {
+      return s.replaceAll(RegExp(r'\*{2,}'), '').replaceAll('`', '');
+    }
+
+    List<InlineSpan> parseInline(String line, {bool isHeading = false}) {
+      final spans = <InlineSpan>[];
+      final regex = RegExp(r'\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`');
+      int lastEnd = 0;
+      for (final match in regex.allMatches(line)) {
+        if (match.start > lastEnd) {
+          final plain = cleanStrayMarkdown(line.substring(lastEnd, match.start));
+          if (plain.isNotEmpty) {
+            spans.add(TextSpan(
+              text: plain,
+              style: TextStyle(
+                color: textColor,
+                fontSize: isHeading ? 14.8 : 13.8,
+                fontWeight: isHeading ? FontWeight.w700 : FontWeight.w400,
+                height: 1.48,
+              ),
+            ));
+          }
+        }
+        final boldItalicText = match.group(1);
+        final boldText = match.group(2);
+        final italicText = match.group(3);
+        final codeText = match.group(4);
+        if (boldItalicText != null) {
+          spans.add(TextSpan(
+            text: cleanStrayMarkdown(boldItalicText),
+            style: TextStyle(
+              color: textColor,
+              fontSize: isHeading ? 14.8 : 13.8,
+              fontWeight: FontWeight.w700,
+              fontStyle: FontStyle.italic,
+              height: 1.48,
+            ),
+          ));
+        } else if (boldText != null) {
+          spans.add(TextSpan(
+            text: cleanStrayMarkdown(boldText),
+            style: TextStyle(
+              color: textColor,
+              fontSize: isHeading ? 14.8 : 13.8,
+              fontWeight: FontWeight.w700,
+              height: 1.48,
+            ),
+          ));
+        } else if (italicText != null) {
+          spans.add(TextSpan(
+            text: cleanStrayMarkdown(italicText),
+            style: TextStyle(
+              color: mutedColor,
+              fontSize: 13.5,
+              fontStyle: FontStyle.italic,
+              height: 1.48,
+            ),
+          ));
+        } else if (codeText != null) {
+          spans.add(TextSpan(
+            text: codeText,
+            style: TextStyle(
+              color: accentColor,
+              fontSize: 13.2,
+              fontWeight: FontWeight.w600,
+              height: 1.48,
+            ),
+          ));
+        }
+        lastEnd = match.end;
+      }
+      if (lastEnd < line.length) {
+        final tail = cleanStrayMarkdown(line.substring(lastEnd));
+        if (tail.isNotEmpty) {
+          spans.add(TextSpan(
+            text: tail,
+            style: TextStyle(
+              color: textColor,
+              fontSize: isHeading ? 14.8 : 13.8,
+              fontWeight: isHeading ? FontWeight.w700 : FontWeight.w400,
+              height: 1.48,
+            ),
+          ));
+        }
+      }
+      return spans;
+    }
+
+    final children = <Widget>[];
+    for (int i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (line.isEmpty) {
+        children.add(const SizedBox(height: 6));
+        continue;
+      }
+
+      // Hỗ trợ tiêu đề Markdown (# / ## / ###)
+      bool isMdHeading = false;
+      final headingMatch = RegExp(r'^#{1,4}\s+(.+)$').firstMatch(line);
+      if (headingMatch != null) {
+        line = headingMatch.group(1)!.trim();
+        isMdHeading = true;
+      }
+
+      final isBullet = line.startsWith('• ') || line.startsWith('- ') || line.startsWith('* ');
+      final isFirstTitle = isMdHeading || (i == 0 && line.contains('**'));
+
+      if (isBullet) {
+        final content = line.substring(2).trim();
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 3, bottom: 3),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 7, right: 8),
+                  child: Container(
+                    width: 5,
+                    height: 5,
+                    decoration: BoxDecoration(color: accentColor, shape: BoxShape.circle),
+                  ),
+                ),
+                Expanded(
+                  child: RichText(
+                    text: TextSpan(children: parseInline(content)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      } else {
+        children.add(
+          Padding(
+            padding: EdgeInsets.only(bottom: isFirstTitle ? 4 : 2),
+            child: RichText(
+              text: TextSpan(children: parseInline(line, isHeading: isFirstTitle)),
+            ),
+          ),
+        );
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    );
   }
 
   void _scrollToBottom() {
@@ -307,101 +589,146 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     final data = msg.mealPlanData;
     if (data == null) return;
 
-    final days = data['days'] as List? ?? [];
-    final List<MealPlan> plansToSave = [];
-    final now = DateTime.now();
-
-    for (int dayIdx = 0; dayIdx < days.length; dayIdx++) {
-      final day = days[dayIdx] as Map<String, dynamic>;
-      final targetDate = now.add(Duration(days: dayIdx));
-      final weekdayStr = _getWeekdayName(targetDate.weekday);
-      final dateFormatted = '${targetDate.day.toString().padLeft(2, '0')}/${targetDate.month.toString().padLeft(2, '0')}';
-      final dayName = '$weekdayStr ($dateFormatted)';
-      final dateStr = dateFormatted;
-      final isMealPrep = day['isMealPrep'] == true;
-      final cookType = day['cookType']?.toString() ?? (isMealPrep ? 'Meal Prep' : 'Nấu tươi');
-      final notes = day['notes']?.toString();
-      final prepDate = targetDate;
-
-      // Tính giờ rã đông nếu là meal prep đông lạnh hoặc có defrostAlert
-      DateTime? thawAt;
-      if (isMealPrep || day['defrostAlert'] != null) {
-        final thawDate = targetDate.subtract(const Duration(days: 1));
-        thawAt = DateTime(thawDate.year, thawDate.month, thawDate.day, 20, 0);
-        if (thawAt.isBefore(now)) {
-          thawAt = now.add(const Duration(hours: 2));
-        }
-      }
-
-      final meals = day['meals'] as List? ?? [];
-      for (int mealIdx = 0; mealIdx < meals.length; mealIdx++) {
-        final meal = meals[mealIdx] as Map<String, dynamic>;
-        final typeStr = meal['type']?.toString().toLowerCase() ?? '';
-        String mappedType = 'lunch';
-        if (typeStr.contains('sáng')) {
-          mappedType = 'breakfast';
-        } else if (typeStr.contains('trưa')) {
-          mappedType = 'lunch';
-        } else if (typeStr.contains('tối')) {
-          mappedType = 'dinner';
-        } else if (typeStr.contains('phụ')) {
-          mappedType = 'snack';
-        }
-
-        plansToSave.add(
-          MealPlan(
-            id: 'plan_${now.millisecondsSinceEpoch}_${dayIdx}_$mealIdx',
-            name: meal['name']?.toString() ?? 'Món ăn',
-            servings: 1,
-            mealType: mappedType,
-            prepDate: prepDate,
-            storedFrozen: isMealPrep,
-            thawAt: thawAt,
-            dayName: dayName,
-            dateStr: dateStr,
-            kcal: (meal['kcal'] as num?)?.toInt(),
-            protein: (meal['protein'] as num?)?.toInt(),
-            carbs: (meal['carbs'] as num?)?.toInt(),
-            fat: (meal['fat'] as num?)?.toInt(),
-            cookType: cookType,
-            notes: notes,
-          ),
-        );
-      }
+    int? parseIntSafe(dynamic v) {
+      if (v == null) return null;
+      if (v is num) return v.round();
+      final cleaned = v.toString().replaceAll(RegExp(r'[^0-9.\-]'), '');
+      return double.tryParse(cleaned)?.round();
     }
 
-    await MealPlanService.savePlans(plansToSave);
+    try {
+      final days = data['days'] as List? ?? [];
+      final List<MealPlan> plansToSave = [];
+      final now = DateTime.now();
 
-    if (mounted) {
-      setState(() {
-        data['isConfirmedAndSaved'] = true;
-        msg.isActionDone = true;
-        _messages.add(
-          ChatMessage.botText(
-            '🎉 **Đã lưu thành công ${plansToSave.length} bữa ăn vào Trang Lịch!**\n\n'
-            'Hệ thống đã tự động kích hoạt thông báo nhắc rã đông lúc 20:00 tối trước ngày ăn. Bạn có thể mở Trang Lịch để theo dõi ngay!',
+      for (int dayIdx = 0; dayIdx < days.length; dayIdx++) {
+        if (days[dayIdx] is! Map) continue;
+        final day = Map<String, dynamic>.from(days[dayIdx] as Map);
+        final targetDate = now.add(Duration(days: dayIdx));
+        final weekdayStr = _getWeekdayName(targetDate.weekday);
+        final dateFormatted =
+            '${targetDate.day.toString().padLeft(2, '0')}/${targetDate.month.toString().padLeft(2, '0')}';
+        final dayName = '$weekdayStr ($dateFormatted)';
+        final dateStr = dateFormatted;
+        final isMealPrep = day['isMealPrep'] == true;
+        final cookType = day['cookType']?.toString() ?? (isMealPrep ? 'Meal Prep' : 'Nấu tươi');
+        final notes = day['notes']?.toString();
+        final prepDate = targetDate;
+
+        // Tính giờ rã đông nếu là meal prep đông lạnh hoặc có defrostAlert
+        DateTime? thawAt;
+        if (isMealPrep || day['defrostAlert'] != null) {
+          final thawDate = targetDate.subtract(const Duration(days: 1));
+          thawAt = DateTime(thawDate.year, thawDate.month, thawDate.day, 20, 0);
+          if (thawAt.isBefore(now)) {
+            thawAt = now.add(const Duration(hours: 2));
+          }
+        }
+
+        final meals = day['meals'] as List? ?? [];
+        for (int mealIdx = 0; mealIdx < meals.length; mealIdx++) {
+          if (meals[mealIdx] is! Map) continue;
+          final meal = Map<String, dynamic>.from(meals[mealIdx] as Map);
+          if (meal['alreadyEaten'] == true) continue;
+          final typeStr = meal['type']?.toString().toLowerCase() ?? '';
+          String mappedType = 'lunch';
+          if (typeStr.contains('sáng') || typeStr == 'breakfast') {
+            mappedType = 'breakfast';
+          } else if (typeStr.contains('trưa') || typeStr == 'lunch') {
+            mappedType = 'lunch';
+          } else if (typeStr.contains('tối') || typeStr == 'dinner') {
+            mappedType = 'dinner';
+          } else if (typeStr.contains('phụ') || typeStr == 'snack') {
+            mappedType = 'snack';
+          }
+
+          final mealName = meal['name']?.toString() ?? 'Món ăn';
+          final bool mealIsFreezable = meal['isFreezable'] != false &&
+              NutriGymChatService.isFreezableDishName(mealName, ingredients: meal['ingredients'] as List?);
+          final bool freezeThisMeal = isMealPrep && mealIsFreezable;
+
+          plansToSave.add(
+            MealPlan(
+              id: 'plan_${now.millisecondsSinceEpoch}_${dayIdx}_$mealIdx',
+              name: mealName,
+              servings: 1,
+              mealType: mappedType,
+              prepDate: prepDate,
+              storedFrozen: freezeThisMeal,
+              thawAt: freezeThisMeal ? thawAt : null,
+              dayName: dayName,
+              dateStr: dateStr,
+              kcal: parseIntSafe(meal['kcal']),
+              protein: parseIntSafe(meal['protein']),
+              carbs: parseIntSafe(meal['carbs']),
+              fat: parseIntSafe(meal['fat']),
+              cookType: freezeThisMeal ? cookType : 'Nấu tươi theo bữa',
+              notes: notes,
+              dishRole: meal['dishRole']?.toString(),
+            ),
+          );
+        }
+      }
+
+      if (plansToSave.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Không tìm thấy món ăn nào trong kế hoạch để lưu.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+
+      await MealPlanService.savePlans(plansToSave);
+      final rawBatchTask = data['batchPrepTask'];
+      await MealPrepBatchCookScreen.savePendingBatchTask(
+        rawBatchTask is Map ? Map<String, dynamic>.from(rawBatchTask) : null,
+      );
+
+      if (mounted) {
+        setState(() {
+          data['isConfirmedAndSaved'] = true;
+          msg.isActionDone = true;
+          _messages.add(
+            ChatMessage.botText(
+              '🎉 **Đã lưu thành công ${plansToSave.length} món ăn vào Trang Lịch!**\n\n'
+              'Hệ thống đã tự động kích hoạt thông báo nhắc rã đông lúc 20:00 tối trước ngày ăn. Bạn có thể mở Trang Lịch để theo dõi hoặc bấm nấu ngay!',
+            ),
+          );
+        });
+        _scrollToBottom();
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('🍱 Đã lưu ${plansToSave.length} món vào Trang Lịch thành công!'),
+            backgroundColor: AppColors.green,
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'XEM LỊCH',
+              textColor: Colors.white,
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const MealPrepScreen()),
+                );
+              },
+            ),
           ),
         );
-      });
-      _scrollToBottom();
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('🍱 Đã đồng bộ thực đơn vào Trang Lịch thành công!'),
-          backgroundColor: AppColors.green,
-          behavior: SnackBarBehavior.floating,
-          action: SnackBarAction(
-            label: 'XEM LỊCH',
-            textColor: Colors.white,
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const MealPrepScreen()),
-              );
-            },
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Không thể lưu lịch Meal Prep: $e'),
+            backgroundColor: AppColors.fire,
+            behavior: SnackBarBehavior.floating,
           ),
-        ),
-      );
+        );
+      }
     }
   }
 
@@ -471,16 +798,24 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
+        backgroundColor: Theme.of(context).colorScheme.surface,
         elevation: 0,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
-          child: Container(color: AppColors.outline, height: 1),
+          child: Divider(
+            color: Theme.of(context).colorScheme.outline,
+            height: 1,
+          ),
         ),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: AppColors.onSurface),
+          tooltip: 'Quay lại',
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            size: 18,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
           onPressed: () => Navigator.pop(context),
         ),
         title: Row(
@@ -490,51 +825,75 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
               height: 38,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: AppColors.primary,
+                color: SettingsService.instance.currentColor,
                 boxShadow: [
                   BoxShadow(
-                    color: AppColors.primary.withValues(alpha: 0.15),
+                    color: SettingsService.instance.currentColor.withValues(alpha: 0.2),
                     blurRadius: 6,
                     offset: const Offset(0, 2),
                   ),
                 ],
               ),
-              child: const Icon(Icons.smart_toy_rounded, color: Colors.white, size: 20),
+              child: Icon(Icons.smart_toy_rounded, color: SettingsService.instance.currentOnColor, size: 20),
             ),
             const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'NutriGym AI',
-                  style: AppTypography.titleSmallBold(color: AppColors.onSurface),
-                ),
-                Row(
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        color: AppColors.green,
-                        shape: BoxShape.circle,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'NutriGym AI',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.titleSmallBold(color: AppColors.onSurface),
+                  ),
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: AppColors.green,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Trực tuyến · Trợ lý Dinh Dưỡng',
-                      style: AppTypography.labelBold(color: AppColors.textMuted),
-                    ),
-                  ],
-                ),
-              ],
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          'Trực tuyến · Trợ lý Dinh Dưỡng',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelBold(color: AppColors.textMuted),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.tune_rounded, color: AppColors.primary),
-            tooltip: 'Tùy chọn lập Meal Prep',
-            onPressed: () => _showMealPrepOptionsSheet(),
+            icon: Icon(
+              _voiceReplyEnabled ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+              color: _voiceReplyEnabled ? const Color(0xFF0F766E) : AppColors.onSurfaceVariant,
+            ),
+            tooltip: _voiceReplyEnabled ? 'Tắt đọc to phản hồi' : 'Bật đọc to phản hồi (Rảnh tay)',
+            onPressed: () {
+              setState(() => _voiceReplyEnabled = !_voiceReplyEnabled);
+              if (!_voiceReplyEnabled) {
+                _tts.stop();
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('🔊 Đã bật đọc phản hồi bằng giọng nói!'),
+                    behavior: SnackBarBehavior.floating,
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              }
+            },
           ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: AppColors.onSurfaceVariant),
@@ -553,23 +912,25 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
           children: [
             // 1. Danh sách tin nhắn hội thoại
             Expanded(
-              child: ListView.builder(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                controller: _scrollController,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                itemCount: _messages.length + (_isTyping ? 1 : 0),
-                itemBuilder: (context, index) {
-                  if (index == _messages.length && _isTyping) {
-                    return _buildTypingIndicator();
-                  }
-                  final msg = _messages[index];
-                  final isDark = Theme.of(context).brightness == Brightness.dark;
-                  return _buildMessageItem(
-                    msg,
-                    isFirstGreeting: index == 0 && !msg.isUser && _messages.length == 1,
-                    isDark: isDark,
-                  );
-                },
+              child: AppEntrance(
+                child: ListView.builder(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  controller: _scrollController,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  itemCount: _messages.length + (_isTyping ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (index == _messages.length && _isTyping) {
+                      return _buildTypingIndicator();
+                    }
+                    final msg = _messages[index];
+                    final isDark = Theme.of(context).brightness == Brightness.dark;
+                    return _buildMessageItem(
+                      msg,
+                      isFirstGreeting: index == 0 && !msg.isUser && _messages.length == 1,
+                      isDark: isDark,
+                    );
+                  },
+                ),
               ),
             ),
 
@@ -637,10 +998,10 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF1E2824) : const Color(0xFFF1F5F9),
+                              color: isDark ? const Color(0xFF1E2824) : AppColors.surfaceMuted,
                               borderRadius: BorderRadius.circular(20),
                               border: Border.all(
-                                color: isDark ? AppColors.primary.withValues(alpha: 0.35) : const Color(0xFFCBD5E1),
+                                color: isDark ? AppColors.primary.withValues(alpha: 0.35) : AppColorsDark.onSurfaceVariant,
                                 width: 1,
                               ),
                             ),
@@ -650,7 +1011,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                               style: GoogleFonts.inter(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: isDark ? Colors.white : const Color(0xFF1E293B),
+                                color: isDark ? Colors.white : AppColorsDark.surface,
                               ),
                             ),
                           ),
@@ -726,8 +1087,8 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                   // Nút Gửi
                   IconButton(
                     style: IconButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: AppColors.onPrimary,
+                      backgroundColor: SettingsService.instance.currentColor,
+                      foregroundColor: SettingsService.instance.currentOnColor,
                       shape: const CircleBorder(),
                     ),
                     icon: const Icon(Icons.arrow_upward_rounded, size: 20),
@@ -750,7 +1111,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
           margin: const EdgeInsets.only(bottom: 12, left: 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: AppColors.primary,
+            color: SettingsService.instance.currentColor,
             borderRadius: const BorderRadius.only(
               topLeft: Radius.circular(18),
               topRight: Radius.circular(18),
@@ -760,7 +1121,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
           ),
           child: Text(
             msg.text,
-            style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.4),
+            style: TextStyle(color: SettingsService.instance.currentOnColor, fontSize: 14, height: 1.4),
           ),
         ),
       );
@@ -807,10 +1168,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                       ),
                     ],
                   ),
-                  child: Text(
-                    msg.text,
-                    style: const TextStyle(color: AppColors.onSurface, fontSize: 14, height: 1.4),
-                  ),
+                  child: _buildFormattedBotText(msg.text, isDark),
                 ),
 
                 // Danh sách câu hỏi gợi ý khi bắt đầu cuộc trò chuyện
@@ -842,12 +1200,445 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                   const SizedBox(height: 8),
                   _buildInteractiveQuestionnaireCard(msg),
                 ],
+
+                // 5. Khối đề xuất Bù trừ Calo tự động (Dynamic Rebalancing)
+                if (msg.type == ChatMessageType.rebalanceProposal && msg.rebalanceData != null) ...[
+                  const SizedBox(height: 8),
+                  _buildRebalanceProposalCard(msg, isDark),
+                ],
               ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _applyRebalanceProposal(ChatMessage msg) async {
+    final data = msg.rebalanceData;
+    if (data == null || data['isApplied'] == true) return;
+
+    await CalorieRebalanceService.applyRebalanceProposal(data);
+
+    if (!mounted) return;
+    setState(() {
+      data['isApplied'] = true;
+      msg.isActionDone = true;
+      _messages.add(
+        ChatMessage.botText(
+          '✅ **Đã áp dụng phương án bù trừ Calo!**\n\n'
+          '• Đã ghi nhận **${data['dishName']} (${data['eatenKcal']} kcal)** vào Nhật ký dinh dưỡng hôm nay.\n'
+          '• Đã cập nhật lại khẩu phần các bữa còn lại trong Trang Lịch Ăn để bạn luôn bám sát mục tiêu!',
+        ),
+      );
+    });
+    _scrollToBottom();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('⚖️ Đã cập nhật Lịch Ăn & Nhật ký dinh dưỡng!'),
+        backgroundColor: AppColors.green,
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'XEM LỊCH',
+          textColor: Colors.white,
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const MealPrepScreen()),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRebalanceProposalCard(ChatMessage msg, bool isDark) {
+    final data = msg.rebalanceData!;
+    final String dishName = data['dishName']?.toString() ?? 'Món ăn';
+    final String mealLabel = data['mealLabel']?.toString() ?? 'Bữa ăn';
+    final int eatenKcal = (data['eatenKcal'] as num?)?.toInt() ?? 0;
+    final int eatenP = (data['eatenProtein'] as num?)?.toInt() ?? 0;
+    final int eatenC = (data['eatenCarbs'] as num?)?.toInt() ?? 0;
+    final int eatenF = (data['eatenFat'] as num?)?.toInt() ?? 0;
+    final int deltaKcal = (data['deltaKcal'] as num?)?.toInt() ?? 0;
+    final int targetDayKcal = (data['targetDayKcal'] as num?)?.toInt() ?? 2000;
+    final bool isApplied = data['isApplied'] == true || msg.isActionDone;
+    final List<dynamic> todayAdjustments = data['todayAdjustments'] as List? ?? [];
+    final List<dynamic> nextDaysAdjustments = data['nextDaysAdjustments'] as List? ?? [];
+
+    final bool isSurplus = deltaKcal > 40;
+    final bool isDeficit = deltaKcal < -40;
+    final Color statusColor = isSurplus
+        ? const Color(0xFFEA580C)
+        : (isDeficit ? AppColors.info : AppColors.green);
+    final String deltaBadge = isSurplus
+        ? 'Thừa $deltaKcal kcal'
+        : (isDeficit ? 'Thiếu ${deltaKcal.abs()} kcal' : 'Chuẩn mục tiêu');
+
+    final cardBg = isDark ? AppColorsDark.surface : Colors.white;
+    final boxBg = isDark ? AppColorsDark.background : const Color(0xFFF8FAFC);
+    final textCol = isDark ? Colors.white : AppColorsDark.background;
+    final subCol = isDark ? AppColorsDark.textMuted : AppColors.textMuted;
+    final borderCol = isDark ? AppColorsDark.outline : AppColors.outline;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: statusColor.withValues(alpha: 0.45), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.balance_rounded, color: statusColor, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          dishName,
+                          style: GoogleFonts.inter(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: textCol,
+                          ),
+                        ),
+                        if (!isApplied)
+                          InkWell(
+                            onTap: () => _showEditRebalanceKcalDialog(
+                              msg,
+                              dishName,
+                              mealLabel,
+                              data['isExtra'] == true,
+                              eatenKcal,
+                            ),
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: AppColors.primary.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.edit_rounded, size: 11, color: AppColors.primary),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '$eatenKcal kcal',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$mealLabel • $eatenKcal kcal (${eatenP}P / ${eatenC}C / ${eatenF}F)',
+                      style: GoogleFonts.inter(fontSize: 11.5, color: subCol),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  deltaBadge,
+                  style: GoogleFonts.inter(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 10),
+          Text(
+            '🎯 Mục tiêu ngày: $targetDayKcal kcal',
+            style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: subCol),
+          ),
+
+          // Phần 1: Các bữa còn lại hôm nay
+          if (todayAdjustments.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'CÁC BỮA CÒN LẠI HÔM NAY',
+              style: GoogleFonts.inter(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+                color: statusColor,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...todayAdjustments.map((item) {
+              final m = Map<String, dynamic>.from(item as Map);
+              final int diff = (m['diffKcal'] as num?)?.toInt() ?? 0;
+              final String diffStr = diff > 0 ? '+$diff' : '$diff';
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: boxBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderCol),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${m['mealLabel']}: ${m['mealName']}',
+                            style: GoogleFonts.inter(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: textCol,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${m['oldKcal']} → ${m['newKcal']} kcal ($diffStr)',
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: statusColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (m['tip'] != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        '💡 ${m['tip']}',
+                        style: GoogleFonts.inter(fontSize: 11, color: subCol),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
+          ],
+
+          // Phần 2: Các ngày tiếp theo (1–2 ngày tới)
+          if (nextDaysAdjustments.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'BÙ TRỪ SANG ${nextDaysAdjustments.length} NGÀY TIẾP THEO',
+              style: GoogleFonts.inter(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+                color: AppColors.primary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...nextDaysAdjustments.map((dayItem) {
+              final d = Map<String, dynamic>.from(dayItem as Map);
+              final int diff = (d['diffKcal'] as num?)?.toInt() ?? 0;
+              final String diffStr = diff > 0 ? '+$diff' : '$diff';
+              final List<dynamic> dayMeals = d['meals'] as List? ?? [];
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: boxBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderCol),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            d['dateLabel']?.toString() ?? 'Ngày tới',
+                            style: GoogleFonts.inter(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: textCol,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${d['oldDayKcal']} → ${d['newDayKcal']} kcal ($diffStr)',
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (dayMeals.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      ...dayMeals.map((mRaw) {
+                        final m = Map<String, dynamic>.from(mRaw as Map);
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            '• ${m['mealLabel']}: ${m['mealName']} (${m['newKcal']} kcal)',
+                            style: GoogleFonts.inter(fontSize: 11, color: subCol),
+                          ),
+                        );
+                      }),
+                    ],
+                  ],
+                ),
+              );
+            }),
+          ],
+
+          const SizedBox(height: 12),
+          // Nút áp dụng
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isApplied ? AppColors.green : SettingsService.instance.currentColor,
+                foregroundColor: isApplied ? Colors.white : SettingsService.instance.currentOnColor,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                elevation: 0,
+              ),
+              onPressed: isApplied ? null : () => _applyRebalanceProposal(msg),
+              icon: Icon(isApplied ? Icons.check_circle_rounded : Icons.auto_fix_high_rounded, size: 18),
+              label: Text(
+                isApplied ? 'ĐÃ ÁP DỤNG VÀO LỊCH ĂN & NHẬT KÝ' : 'ÁP DỤNG & CẬP NHẬT LỊCH ĂN',
+                style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showEditRebalanceKcalDialog(
+    ChatMessage msg,
+    String dishName,
+    String mealLabel,
+    bool isExtra,
+    int currentKcal,
+  ) async {
+    final ctrl = TextEditingController(text: currentKcal.toString());
+    final newKcal = await showDialog<int>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(
+          'Chỉnh sửa Calo món đã ăn',
+          style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              dishName,
+              style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: InputDecoration(
+                labelText: 'Số kcal thực tế',
+                suffixText: 'kcal',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Hủy'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final parsed = int.tryParse(ctrl.text.trim());
+              if (parsed == null || parsed <= 0 || parsed > 5000) return;
+              Navigator.pop(dialogCtx, parsed);
+            },
+            child: const Text('Cập nhật'),
+          ),
+        ],
+      ),
+    );
+
+    if (newKcal == null || newKcal == currentKcal) return;
+
+    final String slotText;
+    final String rawMealType = msg.rebalanceData?['mealType']?.toString() ?? '';
+    if (rawMealType == 'breakfast') {
+      slotText = 'Bữa sáng';
+    } else if (rawMealType == 'lunch') {
+      slotText = 'Bữa trưa';
+    } else if (rawMealType == 'dinner') {
+      slotText = 'Bữa tối';
+    } else if (rawMealType == 'snack') {
+      slotText = 'Bữa phụ';
+    } else {
+      slotText = mealLabel.replaceAll(RegExp(r'Ăn thêm\s*\(|\)'), '').trim();
+    }
+
+    final query = isExtra
+        ? '$slotText tôi ăn thêm $dishName ${newKcal}kcal'
+        : '$slotText tôi ăn $dishName ${newKcal}kcal';
+
+    final updatedMsg = await CalorieRebalanceService.handleRebalanceMessage(query);
+    if (!mounted) return;
+
+    setState(() {
+      final idx = _messages.indexWhere((m) => m.id == msg.id);
+      if (idx != -1) {
+        _messages[idx] = updatedMsg;
+      }
+    });
   }
 
   Widget _buildWelcomeSuggestions(bool isDark) {
@@ -858,15 +1649,27 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome, size: 15, color: AppColors.primary),
+              Icon(
+                Icons.auto_awesome,
+                size: 15,
+                color: (isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                    ? Colors.white
+                    : SettingsService.instance.currentColor,
+              ),
               const SizedBox(width: 6),
-              Text(
-                'GỢI Ý CÂU HỎI PHỔ BIẾN CHO GYMER',
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.6,
-                  color: isDark ? AppColors.primary : const Color(0xFF16A34A),
+              Expanded(
+                child: Text(
+                  'GỢI Ý CÂU HỎI PHỔ BIẾN CHO GYMER',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.6,
+                    color: (isDark && SettingsService.instance.currentColor.computeLuminance() < 0.08)
+                        ? Colors.white
+                        : SettingsService.instance.currentColor,
+                  ),
                 ),
               ),
             ],
@@ -883,10 +1686,10 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E2622) : const Color(0xFFF8FAFC),
+                      color: isDark ? const Color(0xFF1E2622) : AppColors.surfaceTinted,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0),
+                        color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outline,
                         width: 1,
                       ),
                     ),
@@ -912,7 +1715,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.bold,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  color: isDark ? Colors.white : AppColorsDark.background,
                                 ),
                               ),
                               const SizedBox(height: 2),
@@ -920,7 +1723,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                 q['subtitle']!,
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                  color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                                 ),
                               ),
                             ],
@@ -930,7 +1733,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                         Icon(
                           Icons.arrow_forward_ios_rounded,
                           size: 13,
-                          color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                          color: isDark ? AppColors.textMuted : AppColorsDark.textMuted,
                         ),
                       ],
                     ),
@@ -944,18 +1747,19 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // LẬP LỊCH MEAL PREP & CARB CYCLING TƯƠNG TÁC (QUESTION WIZARD TRONG CHAT)
-  // ---------------------------------------------------------------------------
   Future<void> _startMealPlanInteractiveQuestionnaire(String userPrompt) async {
-    final profile = await ApiService.getLocalProfile();
+    Map<String, dynamic>? profile;
+    try {
+      profile = await ApiService.getProfile();
+    } catch (_) {}
+    profile ??= await ApiService.getLocalProfile();
     final prefs = await SharedPreferences.getInstance();
 
-    String selectedGoal = profile?['fitnessGoal']?.toString() ?? prefs.getString('user_custom_goal') ?? 'Tăng cơ giảm mỡ';
-    if (selectedGoal == 'hypertrophy' || selectedGoal == 'bulking') selectedGoal = 'Tăng cơ';
-    if (selectedGoal == 'cutting' || selectedGoal == 'fat_loss') selectedGoal = 'Giảm mỡ';
-    if (selectedGoal == 'maintenance') selectedGoal = 'Duy trì vóc dáng';
-
+    final customGoal = prefs.getString('user_custom_goal');
+    final rawGoal = (customGoal != null && customGoal.trim().isNotEmpty)
+        ? customGoal
+        : (profile?['fitnessGoal']?.toString() ?? profile?['goal']?.toString());
+    final String selectedGoal = _normalizeProfileGoal(rawGoal);
 
     final rawMedical = prefs.getStringList('medical_history') ??
         (profile?['medicalHistory'] != null ? List<String>.from(profile!['medicalHistory']) : <String>[]);
@@ -969,25 +1773,23 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     final List<String> selectedAllergies = rawAllergies.where((a) => !a.toLowerCase().contains('không có')).toList();
     if (selectedAllergies.isEmpty) selectedAllergies.add('Không có dị ứng');
 
-    final bool isGoalFocused = userPrompt.toLowerCase().contains('mục tiêu');
-    final String wizardTitle = isGoalFocused ? 'LẬP THỰC ĐƠN THEO MỤC TIÊU' : 'LÊN LỊCH MEAL PREP';
-
     _textController.clear();
     setState(() {
       _messages.add(ChatMessage.user(userPrompt));
       _messages.add(
         ChatMessage(
           id: 'questionnaire_${DateTime.now().millisecondsSinceEpoch}',
-          text: 'Vui lòng chọn các tùy chọn phù hợp trước khi tôi lập bảng thực đơn chi tiết:',
+          text: 'Hãy chọn từng phần dưới đây để tôi lập thực đơn chuẩn mục tiêu cho bạn:',
           isUser: false,
           timestamp: DateTime.now(),
           type: ChatMessageType.interactiveQuestionnaire,
           questionnaireData: {
-            'wizardTitle': wizardTitle,
+            'wizardTitle': 'LÊN LỊCH MEAL PREP THEO MỤC TIÊU',
             'currentStep': 0,
-            'goal': null, // Bắt đầu chưa tick để người dùng tự chọn
+            'goal': selectedGoal,
             'daysCount': null,
             'prepMode': null,
+            'dishesPerMeal': null,
             'sourceMode': null,
             'forceFromFridge': null,
             'medicalHistory': selectedMedical,
@@ -1020,9 +1822,10 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     int currentStep = (qData['currentStep'] as num?)?.toInt() ?? 0;
     if (isDone) currentStep = 4;
 
-    String? currentGoal = qData['goal']?.toString();
+    String currentGoal = _normalizeProfileGoal(qData['goal']?.toString());
     int? currentDays = (qData['daysCount'] is num) ? (qData['daysCount'] as num).toInt() : null;
     String? currentPrepMode = qData['prepMode']?.toString();
+    int? currentDishesPerMeal = (qData['dishesPerMeal'] is num) ? (qData['dishesPerMeal'] as num).toInt() : null;
     bool? forceFridge = qData['forceFromFridge'] as bool?;
     String? currentSourceMode = qData['sourceMode']?.toString();
     if (currentSourceMode == null && forceFridge != null) {
@@ -1041,7 +1844,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
         return Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E2420) : Colors.white,
+            color: isDark ? AppColorsDark.surface : Colors.white,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: isDark ? Colors.white.withValues(alpha: 0.12) : AppColors.outlineVariant,
@@ -1075,21 +1878,21 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          qData['wizardTitle']?.toString() ?? 'LÊN LỊCH MEAL PREP & THỰC ĐƠN',
+                          qData['wizardTitle']?.toString() ?? 'LÊN LỊCH MEAL PREP THEO MỤC TIÊU',
                           style: GoogleFonts.inter(
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
-                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            color: isDark ? Colors.white : AppColorsDark.background,
                           ),
                         ),
                         Text(
                           currentStep >= 4
-                              ? '✨ Đã hoàn tất khảo sát & thiết lập kế hoạch'
-                              : '🎯 Bước ${currentStep + 1}/4: Trả lời từng câu hỏi để AI thiết kế',
+                              ? '✨ Đã hoàn tất thiết lập kế hoạch'
+                              : '🎯 Bước ${currentStep + 1}/4 • Mục tiêu từ Hồ sơ: $currentGoal',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: currentStep >= 4 ? const Color(0xFF10B981) : (isDark ? const Color(0xFF00E5FF) : const Color(0xFF0284C7)),
+                            color: currentStep >= 4 ? AppColors.success : (isDark ? const Color(0xFF00E5FF) : const Color(0xFF0284C7)),
                           ),
                         ),
                       ],
@@ -1097,7 +1900,25 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+
+              // Tóm tắt Hồ sơ mục tiêu & sức khỏe đồng bộ tự động
+              if (currentStep < 4) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: isDark ? 0.16 : 0.07),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+                  ),
+                  child: Text(
+                    '🎯 Mục tiêu: $currentGoal • 🩺 ${medical.join(', ')} • 🛡️ ${allergies.join(', ')}',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? Colors.white70 : AppColors.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
 
               // Hiển thị tóm tắt các lựa chọn đã chọn ở các bước trước
               if (currentStep > 0 && currentStep < 4) ...[
@@ -1105,26 +1926,26 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    if (currentStep > 0)
-                      Chip(
-                        padding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.compact,
-                        backgroundColor: (isDark ? AppColors.primary : const Color(0xFFE0F2FE)),
-                        label: Text('✓ $currentGoal', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: isDark ? Colors.black : const Color(0xFF0284C7))),
-                      ),
-                    if (currentStep > 1)
+                    if (currentDays != null)
                       Chip(
                         padding: EdgeInsets.zero,
                         visualDensity: VisualDensity.compact,
                         backgroundColor: (isDark ? AppColors.primary : const Color(0xFFE0F2FE)),
                         label: Text('✓ $currentDays ngày', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: isDark ? Colors.black : const Color(0xFF0284C7))),
                       ),
-                    if (currentStep > 2)
+                    if (currentStep > 1 && currentPrepMode != null)
                       Chip(
                         padding: EdgeInsets.zero,
                         visualDensity: VisualDensity.compact,
                         backgroundColor: (isDark ? AppColors.primary : const Color(0xFFE0F2FE)),
                         label: Text('✓ $prepTitle', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: isDark ? Colors.black : const Color(0xFF0284C7))),
+                      ),
+                    if (currentStep > 2 && currentDishesPerMeal != null)
+                      Chip(
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: (isDark ? AppColors.primary : const Color(0xFFE0F2FE)),
+                        label: Text('✓ $currentDishesPerMeal món/bữa', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: isDark ? Colors.black : const Color(0xFF0284C7))),
                       ),
                   ],
                 ),
@@ -1132,91 +1953,19 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
               ],
 
               // =======================================================
-              // BƯỚC 0: CÂU HỎI 1 - MỤC TIÊU THỂ HÌNH
+              // BƯỚC 0: PHẦN 1 - SỐ NGÀY LÊN LỊCH THỰC ĐƠN
               // =======================================================
               if (currentStep == 0) ...[
                 Text(
-                  '🎯 Câu hỏi 1: Mục tiêu thể hình của bạn là gì?',
-                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : const Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Chọn 1 phương án bên dưới để chuyển sang câu tiếp theo:',
-                  style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                  '📅 1. Chọn số ngày lên lịch thực đơn:',
+                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : AppColorsDark.background),
                 ),
                 const SizedBox(height: 8),
                 Column(
                   children: [
-                    {'val': 'Tăng cơ giảm mỡ', 'label': '(Recommended) Tăng cơ giảm mỡ'},
-                    {'val': 'Giảm mỡ', 'label': 'Giảm mỡ siết cơ'},
-                    {'val': 'Tăng cơ', 'label': 'Tăng cân tăng cơ'},
-                    {'val': 'Duy trì vóc dáng', 'label': 'Duy trì vóc dáng & Sức khỏe'},
-                  ].map((item) {
-                    final isSel = currentGoal != null && currentGoal == item['val'];
-                    return Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(bottom: 7),
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          alignment: Alignment.centerLeft,
-                          backgroundColor: isSel ? (isDark ? AppColors.primary.withValues(alpha: 0.25) : const Color(0xFFE0F2FE)) : Colors.transparent,
-                          side: BorderSide(
-                            color: isSel ? AppColors.primary : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
-                            width: isSel ? 1.8 : 1.0,
-                          ),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        onPressed: () {
-                          setCardState(() {
-                            currentGoal = item['val']!;
-                            qData['goal'] = currentGoal;
-                            qData['currentStep'] = 1;
-                          });
-                          setState(() {});
-                        },
-                        child: Row(
-                          children: [
-                            Icon(isSel ? Icons.check_circle : Icons.radio_button_unchecked, size: 18, color: isSel ? AppColors.primary : (isDark ? Colors.white54 : Colors.grey)),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                item['label']!,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                                  color: isSel ? (isDark ? Colors.white : const Color(0xFF0F172A)) : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
-                                ),
-                              ),
-                            ),
-                            const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Colors.grey),
-                          ],
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-
-              // =======================================================
-              // BƯỚC 1: CÂU HỎI 2 - THỜI LƯỢNG KẾ HOẠCH
-              // =======================================================
-              if (currentStep == 1) ...[
-                Text(
-                  '📅 Câu hỏi 2: Thời lượng kế hoạch thực đơn?',
-                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : const Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Chọn số ngày thực hiện cho chu kỳ ăn uống này:',
-                  style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
-                ),
-                const SizedBox(height: 8),
-                Column(
-                  children: [
-                    {'val': 7, 'label': '(Recommended) 7 ngày (1 tuần chuẩn Gymer)'},
-                    {'val': 5, 'label': '5 ngày (Thứ 2 đến Thứ 6 - Đi làm)'},
-                    {'val': 3, 'label': '3 ngày (Meal Prep ngắn hạn trải nghiệm)'},
+                    {'val': 3, 'label': '3 ngày (Đầu tuần / Ngắn hạn)'},
+                    {'val': 5, 'label': '5 ngày (Thứ 2 - Thứ 6)'},
+                    {'val': 7, 'label': '7 ngày (Cả tuần chuẩn Gymer)'},
                   ].map((item) {
                     final isSel = currentDays != null && currentDays == item['val'];
                     return Container(
@@ -1228,7 +1977,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           alignment: Alignment.centerLeft,
                           backgroundColor: isSel ? (isDark ? AppColors.primary.withValues(alpha: 0.25) : const Color(0xFFE0F2FE)) : Colors.transparent,
                           side: BorderSide(
-                            color: isSel ? AppColors.primary : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                            color: isSel ? AppColors.primary : (isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant),
                             width: isSel ? 1.8 : 1.0,
                           ),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1237,7 +1986,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           setCardState(() {
                             currentDays = item['val'] as int;
                             qData['daysCount'] = currentDays;
-                            qData['currentStep'] = 2;
+                            qData['currentStep'] = 1;
                           });
                           setState(() {});
                         },
@@ -1251,7 +2000,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                                  color: isSel ? (isDark ? Colors.white : const Color(0xFF0F172A)) : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
+                                  color: isSel ? (isDark ? Colors.white : AppColorsDark.background) : (isDark ? AppColors.outline : AppColorsDark.outline),
                                 ),
                               ),
                             ),
@@ -1265,25 +2014,20 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
               ],
 
               // =======================================================
-              // BƯỚC 2: CÂU HỎI 3 - CHẾ ĐỘ NẤU NƯỚNG & DINH DƯỠNG
+              // BƯỚC 1: PHẦN 2 - CHẾ ĐỘ CHUẨN BỊ BỮA ĂN
               // =======================================================
-              if (currentStep == 2) ...[
+              if (currentStep == 1) ...[
                 Text(
-                  '⚡ Câu hỏi 3: Chế độ dinh dưỡng & nấu nướng?',
-                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : const Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Chọn phong cách chế biến phù hợp với lịch tập của bạn:',
-                  style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                  '⚡ 2. Chọn chế độ chuẩn bị bữa ăn:',
+                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : AppColorsDark.background),
                 ),
                 const SizedBox(height: 8),
                 Column(
                   children: [
-                    {'val': 'carb_cycling', 'label': '⚡ Carb Cycling (Xoay vòng Carb Ngày cao/thấp)'},
-                    {'val': 'hybrid', 'label': '🍱 Kết hợp Meal Prep & Tươi (Tiện lợi nhất)'},
-                    {'val': 'full_prep', 'label': '❄️ 100% Meal Prep cấp đông (Nấu 1 lần cả tuần)'},
-                    {'val': 'fresh', 'label': '🍳 Nấu tươi mỗi bữa (Ăn nóng sốt hàng ngày)'},
+                    {'val': 'hybrid', 'label': '🍱 Kết hợp Meal Prep & Nấu tươi'},
+                    {'val': 'full_prep', 'label': '❄️ Meal Prep 100% (Cấp đông)'},
+                    {'val': 'fresh', 'label': '🍳 Nấu tươi mỗi bữa (15-20p)'},
+                    {'val': 'carb_cycling', 'label': '⚡ Carb Cycling (Xoay vòng tinh bột)'},
                   ].map((item) {
                     final isSel = currentPrepMode != null && currentPrepMode == item['val'];
                     return Container(
@@ -1295,7 +2039,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           alignment: Alignment.centerLeft,
                           backgroundColor: isSel ? (isDark ? const Color(0xFF00E5FF).withValues(alpha: 0.2) : const Color(0xFFE0F7FA)) : Colors.transparent,
                           side: BorderSide(
-                            color: isSel ? const Color(0xFF00E5FF) : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                            color: isSel ? const Color(0xFF00E5FF) : (isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant),
                             width: isSel ? 1.8 : 1.0,
                           ),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1304,7 +2048,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           setCardState(() {
                             currentPrepMode = item['val']!;
                             qData['prepMode'] = currentPrepMode;
-                            qData['currentStep'] = 3;
+                            qData['currentStep'] = 2;
                           });
                           setState(() {});
                         },
@@ -1318,7 +2062,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
-                                  color: isSel ? (isDark ? Colors.white : const Color(0xFF0F172A)) : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
+                                  color: isSel ? (isDark ? Colors.white : AppColorsDark.background) : (isDark ? AppColors.outline : AppColorsDark.outline),
                                 ),
                               ),
                             ),
@@ -1332,17 +2076,73 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
               ],
 
               // =======================================================
-              // BƯỚC 3: CÂU HỎI 4 - NGUỒN NGUYÊN LIỆU THỰC PHẨM
+              // BƯỚC 2: PHẦN 3 - SỐ MÓN MỖI BỮA CHÍNH (1 - 3 MÓN)
+              // =======================================================
+              if (currentStep == 2) ...[
+                Text(
+                  '🍽️ 3. Số món mỗi bữa chính (Trưa / Tối):',
+                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : AppColorsDark.background),
+                ),
+                const SizedBox(height: 8),
+                Column(
+                  children: [
+                    {'val': 1, 'label': '🥣 1 món (Gọn nhẹ, nhanh gọn)'},
+                    {'val': 2, 'label': '🍱 2 món (Món chính + Rau/Canh)'},
+                    {'val': 3, 'label': '🍽️ 3 món (Đầy đủ mâm cơm: Chính + Kèm + Rau/Canh)'},
+                  ].map((item) {
+                    final isSel = currentDishesPerMeal != null && currentDishesPerMeal == item['val'];
+                    return Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 7),
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          alignment: Alignment.centerLeft,
+                          backgroundColor: isSel ? (isDark ? AppColors.primary.withValues(alpha: 0.25) : const Color(0xFFE0F2FE)) : Colors.transparent,
+                          side: BorderSide(
+                            color: isSel ? AppColors.primary : (isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant),
+                            width: isSel ? 1.8 : 1.0,
+                          ),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: () {
+                          setCardState(() {
+                            currentDishesPerMeal = item['val'] as int;
+                            qData['dishesPerMeal'] = currentDishesPerMeal;
+                            qData['currentStep'] = 3;
+                          });
+                          setState(() {});
+                        },
+                        child: Row(
+                          children: [
+                            Icon(isSel ? Icons.check_circle : Icons.radio_button_unchecked, size: 18, color: isSel ? AppColors.primary : (isDark ? Colors.white54 : Colors.grey)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                item['label'] as String,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: isSel ? FontWeight.bold : FontWeight.w500,
+                                  color: isSel ? (isDark ? Colors.white : AppColorsDark.background) : (isDark ? AppColors.outline : AppColorsDark.outline),
+                                ),
+                              ),
+                            ),
+                            const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Colors.grey),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+
+              // =======================================================
+              // BƯỚC 3: PHẦN 4 - NGUỒN THỰC PHẨM & TỐI ƯU CALO
               // =======================================================
               if (currentStep == 3) ...[
                 Text(
-                  '🧊 Câu hỏi 4: Nguồn nguyên liệu thực phẩm?',
-                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : const Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Chọn cách kết hợp nguyên liệu tủ lạnh và đi chợ để tối ưu Calo:',
-                  style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                  '🧊 4. Nguồn thực phẩm & Tối ưu Calo:',
+                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.bold, color: isDark ? Colors.white : AppColorsDark.background),
                 ),
                 const SizedBox(height: 8),
                 Column(
@@ -1350,15 +2150,15 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                     {
                       'val': 'hybrid',
                       'icon': '🔄',
-                      'label': 'Tối ưu tủ lạnh và mua nguyên liệu',
-                      'desc': 'Dùng đồ trong tủ & đi chợ mua bù phần thiếu. Bắt buộc đạt đủ 100% Calo & Macros.',
+                      'label': 'Tối ưu tủ lạnh và mua nguyên liệu bù đắp',
+                      'desc': 'Dùng đồ trong tủ & đi chợ bù phần thiếu. Bắt buộc đủ 100% Calo.',
                       'isRecommended': true,
                     },
                     {
                       'val': 'market_only',
                       'icon': '🛒',
                       'label': 'Đi chợ mua mới toàn bộ',
-                      'desc': 'Lập từ kho công thức phong phú Gymer. Bắt buộc đạt đủ 100% Calo & Macros.',
+                      'desc': 'Lập từ kho công thức phong phú Gymer. Bắt buộc đủ 100% Calo.',
                       'isRecommended': false,
                     },
                     {
@@ -1379,12 +2179,15 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           alignment: Alignment.centerLeft,
                           backgroundColor: isSel ? (isDark ? AppColors.green.withValues(alpha: 0.2) : const Color(0xFFDCFCE7)) : Colors.transparent,
                           side: BorderSide(
-                            color: isSel ? AppColors.green : (isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                            color: isSel ? AppColors.green : (isDark ? Colors.white24 : AppColorsDark.onSurfaceVariant),
                             width: isSel ? 1.8 : 1.0,
                           ),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
                         onPressed: () {
+                          final dishes = currentDishesPerMeal ?? 2;
+                          final days = currentDays ?? 3;
+                          final prep = currentPrepMode ?? 'hybrid';
                           setCardState(() {
                             currentSourceMode = item['val'] as String;
                             qData['sourceMode'] = currentSourceMode;
@@ -1396,14 +2199,15 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           setState(() {});
 
                           String pTitle = 'Kết hợp Meal Prep & Nấu tươi';
-                          if (currentPrepMode == 'full_prep') pTitle = 'Meal Prep toàn bộ';
-                          if (currentPrepMode == 'fresh') pTitle = 'Nấu tươi mỗi ngày';
-                          if (currentPrepMode == 'carb_cycling') pTitle = 'Carb Cycling';
+                          if (prep == 'full_prep') pTitle = 'Meal Prep toàn bộ';
+                          if (prep == 'fresh') pTitle = 'Nấu tươi mỗi ngày';
+                          if (prep == 'carb_cycling') pTitle = 'Carb Cycling';
 
                           final optionsMap = {
                             'goal': currentGoal,
-                            'daysCount': currentDays,
-                            'prepMode': currentPrepMode,
+                            'daysCount': days,
+                            'dishesPerMeal': dishes,
+                            'prepMode': prep,
                             'sourceMode': currentSourceMode,
                             'forceFromFridge': currentSourceMode == 'fridge_only',
                             'medicalHistory': medical,
@@ -1414,14 +2218,29 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                             _isTyping = true;
                           });
                           NutriGymChatService.generateMealPlan(
-                            prompt: 'Lập kế hoạch thực đơn $currentDays ngày ($currentGoal, $pTitle)',
+                            prompt: 'Lập kế hoạch thực đơn $days ngày ($currentGoal, $pTitle, $dishes món/bữa)',
                             forceFromFridge: currentSourceMode == 'fridge_only',
                             customOptions: optionsMap,
                           ).then((newMealPlanMsg) {
                             if (mounted) {
                               setState(() {
                                 _isTyping = false;
-                                _messages.add(newMealPlanMsg);
+                                final msgIdx = _messages.indexOf(msg);
+                                int existingPlanIdx = -1;
+                                if (qData['isResettingPlan'] == true && msgIdx >= 0) {
+                                  for (int k = msgIdx + 1; k < _messages.length; k++) {
+                                    if (_messages[k].mealPlanData != null) {
+                                      existingPlanIdx = k;
+                                      break;
+                                    }
+                                  }
+                                }
+                                if (existingPlanIdx != -1) {
+                                  _messages[existingPlanIdx] = newMealPlanMsg;
+                                  qData['isResettingPlan'] = false;
+                                } else {
+                                  _messages.add(newMealPlanMsg);
+                                }
                               });
                               _scrollToBottom();
                             }
@@ -1447,7 +2266,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                           style: TextStyle(
                                             fontSize: 12.5,
                                             fontWeight: isSel ? FontWeight.bold : FontWeight.w600,
-                                            color: isSel ? (isDark ? Colors.white : const Color(0xFF0F172A)) : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
+                                            color: isSel ? (isDark ? Colors.white : AppColorsDark.background) : (isDark ? AppColors.outline : AppColorsDark.outline),
                                           ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -1471,7 +2290,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                     item['desc'] as String,
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                      color: isDark ? AppColorsDark.textMuted : AppColors.textMuted,
                                       height: 1.3,
                                     ),
                                   ),
@@ -1493,9 +2312,9 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF151B18) : const Color(0xFFF8FAFC),
+                    color: isDark ? AppColorsDark.surface : AppColors.surfaceTinted,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                    border: Border.all(color: isDark ? Colors.white12 : AppColors.outline),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1507,18 +2326,19 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           Expanded(
                             child: Text(
                               'Đã xác nhận cấu hình thực đơn:',
-                              style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 13, color: isDark ? Colors.white : const Color(0xFF0F172A)),
+                              style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 13, color: isDark ? Colors.white : AppColorsDark.background),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 8),
-                      Text('• 🎯 Mục tiêu: $currentGoal', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : const Color(0xFF334155))),
-                      Text('• 📅 Thời lượng: $currentDays ngày', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : const Color(0xFF334155))),
-                      Text('• ⚡ Chế độ: $prepTitle', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : const Color(0xFF334155))),
+                      Text('• 🎯 Mục tiêu: $currentGoal', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : AppColorsDark.outline)),
+                      Text('• 📅 Thời lượng: $currentDays ngày', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : AppColorsDark.outline)),
+                      Text('• ⚡ Chế độ: $prepTitle', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : AppColorsDark.outline)),
+                      Text('• 🍽️ Số món/bữa chính: ${currentDishesPerMeal ?? 2} món', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : AppColorsDark.outline)),
                       Text(
                         '• 🧊 Nguồn thực phẩm: ${currentSourceMode == 'fridge_only' ? 'Tối ưu có sẵn trong Tủ Lạnh' : (currentSourceMode == 'market_only' ? 'Đi chợ mua mới toàn bộ' : 'Tối ưu tủ lạnh và mua nguyên liệu')}',
-                        style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : const Color(0xFF334155)),
+                        style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : AppColorsDark.outline),
                       ),
                       const SizedBox(height: 6),
                       Text(
@@ -1533,13 +2353,14 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                   child: TextButton.icon(
                     style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                     icon: const Icon(Icons.refresh_rounded, size: 16),
-                    label: const Text('Tùy chọn lại các câu hỏi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    label: const Text('Tùy chọn lại các bước', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                     onPressed: () {
                       setCardState(() {
+                        qData['isResettingPlan'] = true;
                         qData['currentStep'] = 0;
-                        qData['goal'] = null;
                         qData['daysCount'] = null;
                         qData['prepMode'] = null;
+                        qData['dishesPerMeal'] = null;
                         qData['sourceMode'] = null;
                         qData['forceFromFridge'] = null;
                         currentSourceMode = null;
@@ -1559,409 +2380,36 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
   }
 
   // ---------------------------------------------------------------------------
-  // TÙY CHỌN LẬP KẾ HOẠCH MEAL PREP (OPTIONS SHEET)
+  // TÙY CHỌN LẬP KẾ HOẠCH MEAL PREP THEO MỤC TIÊU CÁ NHÂN (OPTIONS SHEET)
   // ---------------------------------------------------------------------------
-  Future<void> _showMealPrepOptionsSheet({ChatMessage? targetMealPlanMsg}) async {
-    final profile = await ApiService.getLocalProfile();
-    final prefs = await SharedPreferences.getInstance();
-
-    String selectedGoal = targetMealPlanMsg?.mealPlanData?['goal']?.toString() ??
-        profile?['fitnessGoal']?.toString() ??
-        prefs.getString('user_custom_goal') ??
-        'Tăng cơ';
-    if (selectedGoal == 'hypertrophy' || selectedGoal == 'bulking') selectedGoal = 'Tăng cơ';
-    if (selectedGoal == 'cutting' || selectedGoal == 'fat_loss') selectedGoal = 'Giảm mỡ';
-    if (selectedGoal == 'maintenance') selectedGoal = 'Duy trì vóc dáng';
-
-    int selectedDaysCount = (targetMealPlanMsg?.mealPlanData?['days'] as List?)?.length ?? 3;
-    String selectedPrepMode = targetMealPlanMsg?.mealPlanData?['prepMode']?.toString() ?? 'hybrid';
-    String selectedSourceMode = targetMealPlanMsg?.mealPlanData?['sourceMode']?.toString() ??
-        (targetMealPlanMsg?.mealPlanData?['forceFromFridge'] == true ? 'fridge_only' : 'hybrid');
-    bool forceFromFridge = selectedSourceMode == 'fridge_only';
-
-    final rawMedical = prefs.getStringList('medical_history') ??
-        (profile?['medicalHistory'] != null ? List<String>.from(profile!['medicalHistory']) : <String>[]);
-    final rawAllergies = prefs.getStringList('food_allergies') ??
-        prefs.getStringList('user_allergies') ??
-        (profile?['allergies'] != null ? List<String>.from(profile!['allergies']) : <String>[]);
-
-    final Set<String> selectedMedical = Set<String>.from(rawMedical.where((m) => !m.toLowerCase().contains('không có')));
-    if (selectedMedical.isEmpty) selectedMedical.add('Không có tiền sử bệnh');
-
-    final Set<String> selectedAllergies = Set<String>.from(rawAllergies.where((a) => !a.toLowerCase().contains('không có')));
-    if (selectedAllergies.isEmpty) selectedAllergies.add('Không có dị ứng');
-
-
-    if (!mounted) return;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          Widget buildSelectChip({
-            required String label,
-            required bool isSelected,
-            required VoidCallback onTap,
-          }) {
-            final activeBg = isDark ? const Color(0xFF00E5FF) : const Color(0xFF0F172A);
-            final activeFg = isDark ? Colors.black : Colors.white;
-            final inactiveBg = isDark ? const Color(0xFF151B18) : const Color(0xFFF1F5F9);
-            final inactiveFg = isDark ? const Color(0xFF94A3B8) : const Color(0xFF334155);
-
-            return Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(10),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: isSelected ? activeBg : inactiveBg,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isSelected ? activeBg : (isDark ? Colors.white12 : const Color(0xFFCBD5E1)),
-                      width: isSelected ? 1.6 : 1.0,
-                    ),
-                    boxShadow: isSelected
-                        ? [
-                            BoxShadow(
-                              color: (isDark ? const Color(0xFF00E5FF) : const Color(0xFF0F172A)).withValues(alpha: 0.2),
-                              blurRadius: 4,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isSelected) ...[
-                        Icon(Icons.check_rounded, size: 16, color: activeFg),
-                        const SizedBox(width: 6),
-                      ],
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                          color: isSelected ? activeFg : inactiveFg,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }
-
-          return SafeArea(
-            child: Container(
-              height: MediaQuery.of(ctx).size.height * 0.88,
-              padding: EdgeInsets.only(
-                left: 18,
-                right: 18,
-                top: 14,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-              ),
-              child: Column(
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.white24 : Colors.grey[300],
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Icon(Icons.tune_rounded, color: AppColors.primary, size: 20),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            targetMealPlanMsg != null ? 'Chỉnh sửa Cấu hình Thực đơn' : 'Tùy chọn Lập Meal Prep',
-                            style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.onSurface),
-                          ),
-                        ],
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Expanded(
-                    child: ListView(
-                      children: [
-                        // 1. Mục tiêu thể hình
-                        Text('1. Mục tiêu thể hình:', style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.onSurface)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: ['Tăng cơ', 'Giảm mỡ', 'Duy trì vóc dáng', 'Tăng cơ giảm mỡ'].map((g) {
-                            final isSel = selectedGoal == g;
-                            return buildSelectChip(
-                              label: g,
-                              isSelected: isSel,
-                              onTap: () => setSheetState(() => selectedGoal = g),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 2. Số ngày lên lịch
-                        Text('2. Số ngày lên lịch thực đơn:', style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.onSurface)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            {'days': 3, 'label': '3 ngày (Đầu tuần)'},
-                            {'days': 5, 'label': '5 ngày (Thứ 2 - Thứ 6)'},
-                            {'days': 7, 'label': '7 ngày (Cả tuần)'},
-                          ].map((item) {
-                            final d = item['days'] as int;
-                            final isSel = selectedDaysCount == d;
-                            return buildSelectChip(
-                              label: item['label'] as String,
-                              isSelected: isSel,
-                              onTap: () => setSheetState(() => selectedDaysCount = d),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 3. Chế độ chuẩn bị bữa ăn (Cooking Style)
-                        Text('3. Chế độ chuẩn bị bữa ăn:', style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.onSurface)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            {'key': 'hybrid', 'label': '🍱 Kết hợp Meal Prep & Nấu tươi'},
-                            {'key': 'full_prep', 'label': '❄️ Meal Prep 100% (Cấp đông)'},
-                            {'key': 'fresh', 'label': '🍳 Nấu tươi mỗi bữa (15-20p)'},
-                            {'key': 'carb_cycling', 'label': '⚡ Carb Cycling (Xoay vòng tinh bột)'},
-                          ].map((mode) {
-                            final k = mode['key'] as String;
-                            final isSel = selectedPrepMode == k;
-                            return buildSelectChip(
-                              label: mode['label'] as String,
-                              isSelected: isSel,
-                              onTap: () => setSheetState(() => selectedPrepMode = k),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 4. Bệnh lí & Dị ứng (Tự động đồng bộ từ Cài đặt)
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF2563EB).withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.2)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: const [
-                                  Icon(Icons.verified_user_rounded, size: 16, color: Color(0xFF2563EB)),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    'Hồ sơ Sức khỏe & Dị ứng (Lấy từ Cài đặt):',
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '• Bệnh lí / Kiêng cữ: ${selectedMedical.isNotEmpty ? selectedMedical.join(', ') : 'Không có tiền sử bệnh'}\n• Dị ứng thực phẩm: ${selectedAllergies.isNotEmpty ? selectedAllergies.join(', ') : 'Không có dị ứng'}',
-                                style: const TextStyle(fontSize: 12, height: 1.4, color: AppColors.onSurface),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '💡 NutriGym AI luôn tự động lọc bỏ các món kiêng & dị ứng trên. Muốn thay đổi hãy vào Cài đặt > Bệnh lí và dị ứng.',
-                                style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: AppColors.textMuted),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 5. Nguồn nguyên liệu
-                        const Text(
-                          '5. Nguồn thực phẩm & Tối ưu Calo:',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                        const SizedBox(height: 6),
-                        Column(
-                          children: [
-                            {
-                              'val': 'hybrid',
-                              'icon': '🔄',
-                              'title': 'Tối ưu tủ lạnh và mua nguyên liệu bù đắp',
-                              'desc': 'Dùng đồ trong tủ & đi chợ bù phần thiếu. Bắt buộc đủ 100% Calo.',
-                            },
-                            {
-                              'val': 'market_only',
-                              'icon': '🛒',
-                              'title': 'Đi chợ mua mới toàn bộ',
-                              'desc': 'Lập từ kho công thức phong phú Gymer. Bắt buộc đủ 100% Calo.',
-                            },
-                            {
-                              'val': 'fridge_only',
-                              'icon': '🧊',
-                              'title': 'Tối ưu có sẵn trong Tủ Lạnh',
-                              'desc': 'Chỉ ưu tiên nấu từ các nguyên liệu có sẵn trong tủ.',
-                            },
-                          ].map((item) {
-                            final isSel = selectedSourceMode == item['val'];
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: InkWell(
-                                onTap: () => setSheetState(() {
-                                  selectedSourceMode = item['val'] as String;
-                                  forceFromFridge = selectedSourceMode == 'fridge_only';
-                                }),
-                                borderRadius: BorderRadius.circular(10),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                  decoration: BoxDecoration(
-                                    color: isSel ? AppColors.green.withValues(alpha: 0.15) : AppColors.surfaceContainerLow,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: isSel ? AppColors.green : Colors.transparent,
-                                      width: 1.5,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Text(item['icon'] as String, style: const TextStyle(fontSize: 16)),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              item['title'] as String,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: isSel ? FontWeight.bold : FontWeight.w600,
-                                                color: isSel ? (isDark ? Colors.white : AppColors.primary) : null,
-                                              ),
-                                            ),
-                                            Text(item['desc'] as String, style: const TextStyle(fontSize: 10, color: AppColors.textMuted)),
-                                          ],
-                                        ),
-                                      ),
-                                      if (isSel) const Icon(Icons.check_circle_rounded, color: AppColors.green, size: 18),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Nút Tạo kế hoạch
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: AppColors.onPrimary,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      icon: const Icon(Icons.auto_awesome, size: 18),
-                      label: Text(
-                        targetMealPlanMsg != null ? 'CẬP NHẬT TRỰC TIẾP VÀO BẢNG NÀY' : 'TẠO KẾ HOẠCH THEO TÙY CHỌN NÀY',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-
-                        String prepTitle = 'Kết hợp Meal Prep & Nấu tươi';
-                        if (selectedPrepMode == 'full_prep') prepTitle = 'Meal Prep toàn bộ';
-                        if (selectedPrepMode == 'fresh') prepTitle = 'Nấu tươi mỗi ngày';
-                        if (selectedPrepMode == 'carb_cycling') prepTitle = 'Carb Cycling';
-
-                        final promptText = 'Lập kế hoạch mealprep $selectedDaysCount ngày ($selectedGoal, $prepTitle)';
-
-                        final optionsMap = {
-                          'goal': selectedGoal,
-                          'daysCount': selectedDaysCount,
-                          'prepMode': selectedPrepMode,
-                          'sourceMode': selectedSourceMode,
-                          'forceFromFridge': selectedSourceMode == 'fridge_only',
-                          'medicalHistory': selectedMedical.toList(),
-                          'allergies': selectedAllergies.toList(),
-                        };
-
-                        if (targetMealPlanMsg != null) {
-                          // Chỉnh sửa trực tiếp trên bảng hiện có thay vì tạo tin nhắn mới
-                          final updatedMsg = await NutriGymChatService.generateMealPlan(
-                            prompt: promptText,
-                            forceFromFridge: forceFromFridge,
-                            customOptions: optionsMap,
-                          );
-                          setState(() {
-                            final idx = _messages.indexOf(targetMealPlanMsg);
-                            if (idx != -1) {
-                              _messages[idx] = updatedMsg;
-                            }
-                          });
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('✨ Đã cập nhật lại kế hoạch thực đơn trực tiếp trên bảng này!'),
-                                backgroundColor: Color(0xFF10B981),
-                                behavior: SnackBarBehavior.floating,
-                              ),
-                            );
-                          }
-                        } else {
-                          _sendMessage(
-                            promptText,
-                            customMealPlanOptions: optionsMap,
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
+  String _normalizeProfileGoal(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return 'Tăng cơ';
+    final lower = raw.toLowerCase().trim();
+    if (lower.contains('tăng cơ giảm mỡ') || lower.contains('recomp')) {
+      return 'Tăng cơ giảm mỡ';
+    }
+    if (lower == 'cutting' ||
+        lower == 'fat_loss' ||
+        lower == 'lose' ||
+        lower.contains('giảm mỡ') ||
+        lower.contains('giam mo') ||
+        lower.contains('giảm cân')) {
+      return 'Giảm mỡ';
+    }
+    if (lower == 'hypertrophy' ||
+        lower == 'bulking' ||
+        lower == 'muscle_gain' ||
+        lower == 'gain' ||
+        lower.contains('tăng cơ') ||
+        lower.contains('tang co')) {
+      return 'Tăng cơ';
+    }
+    if (lower == 'maintenance' || lower == 'maintain' || lower.contains('duy trì') || lower.contains('duy tri')) {
+      return 'Duy trì vóc dáng';
+    }
+    return raw.trim();
   }
+
 
   // ---------------------------------------------------------------------------
   // CHỈNH SỬA BẢNG THỰC ĐƠN CỦA CHATBOT (MEAL PLAN EDITOR)
@@ -1991,7 +2439,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setEditorState) {
@@ -2069,7 +2517,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                             ),
                             selected: isSel,
                             selectedColor: AppColors.primary,
-                            backgroundColor: isDark ? const Color(0xFF262E2A) : const Color(0xFFF1F5F9),
+                            backgroundColor: isDark ? const Color(0xFF262E2A) : AppColors.surfaceMuted,
                             onSelected: (val) {
                               if (val) {
                                 setEditorState(() {
@@ -2132,14 +2580,21 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                         final pro = (meal['protein'] as num?)?.toInt() ?? 0;
                         final carb = (meal['carbs'] as num?)?.toInt() ?? 0;
                         final fat = (meal['fat'] as num?)?.toInt() ?? 0;
+                        final bool isAlreadyEaten = meal['alreadyEaten'] == true;
 
                         return Container(
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: AppColors.surface,
+                            color: isAlreadyEaten
+                                ? AppColors.green.withValues(alpha: 0.06)
+                                : AppColors.surface,
                             borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppColors.outlineVariant),
+                            border: Border.all(
+                              color: isAlreadyEaten
+                                  ? AppColors.green.withValues(alpha: 0.35)
+                                  : AppColors.outlineVariant,
+                            ),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2149,12 +2604,16 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: AppColors.primary.withValues(alpha: 0.1),
+                                      color: (isAlreadyEaten ? AppColors.green : AppColors.primary).withValues(alpha: 0.1),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
-                                      type,
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.primary),
+                                      isAlreadyEaten ? '$type • Đã ăn' : type,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: isAlreadyEaten ? AppColors.green : AppColors.primary,
+                                      ),
                                     ),
                                   ),
                                   const Spacer(),
@@ -2162,18 +2621,20 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                     '$kcal kcal  •  ${pro}P / ${carb}C / ${fat}F',
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.fire),
                                   ),
-                                  const SizedBox(width: 4),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
-                                    tooltip: 'Xóa món',
-                                    onPressed: () {
-                                      setEditorState(() {
-                                        meals.removeAt(mIdx);
-                                      });
-                                    },
-                                  ),
+                                  if (!isAlreadyEaten) ...[
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                      tooltip: 'Xóa món',
+                                      onPressed: () {
+                                        setEditorState(() {
+                                          meals.removeAt(mIdx);
+                                        });
+                                      },
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 6),
@@ -2181,49 +2642,52 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                 name,
                                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.onSurface),
                               ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(vertical: 4),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                              if (!isAlreadyEaten) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(vertical: 4),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                                        ),
+                                        icon: const Icon(Icons.swap_horiz_rounded, size: 15),
+                                        label: const Text('Đổi món', style: TextStyle(fontSize: 11)),
+                                        onPressed: () {
+                                          _showRecipePickerModal(
+                                            referenceMeal: meal,
+                                            onSelected: (newRecipe) {
+                                              setEditorState(() {
+                                                meal['name'] = (newRecipe['title'] ?? newRecipe['name']).toString();
+                                                meal['kcal'] = (newRecipe['kcal'] as num?)?.toInt() ?? 400;
+                                                meal['protein'] = (newRecipe['protein'] as num?)?.toInt() ?? 30;
+                                                meal['carbs'] = (newRecipe['carbs'] as num?)?.toInt() ?? 30;
+                                                meal['fat'] = (newRecipe['fat'] as num?)?.toInt() ?? 10;
+                                                if (newRecipe['ingredients'] is List) {
+                                                  meal['ingredients'] = newRecipe['ingredients'];
+                                                }
+                                              });
+                                            },
+                                          );
+                                        },
                                       ),
-                                      icon: const Icon(Icons.swap_horiz_rounded, size: 15),
-                                      label: const Text('Đổi món', style: TextStyle(fontSize: 11)),
-                                      onPressed: () {
-                                        _showRecipePickerModal(
-                                          onSelected: (newRecipe) {
-                                            setEditorState(() {
-                                              meal['name'] = (newRecipe['title'] ?? newRecipe['name']).toString();
-                                              meal['kcal'] = (newRecipe['kcal'] as num?)?.toInt() ?? 400;
-                                              meal['protein'] = (newRecipe['protein'] as num?)?.toInt() ?? 30;
-                                              meal['carbs'] = (newRecipe['carbs'] as num?)?.toInt() ?? 30;
-                                              meal['fat'] = (newRecipe['fat'] as num?)?.toInt() ?? 10;
-                                              if (newRecipe['ingredients'] is List) {
-                                                meal['ingredients'] = newRecipe['ingredients'];
-                                              }
-                                            });
-                                          },
-                                        );
-                                      },
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(vertical: 4),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(vertical: 4),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                                        ),
+                                        icon: const Icon(Icons.edit, size: 14),
+                                        label: const Text('Sửa chỉ số', style: TextStyle(fontSize: 11)),
+                                        onPressed: () => _showEditMealStatsDialog(meal, () => setEditorState(() {})),
                                       ),
-                                      icon: const Icon(Icons.edit, size: 14),
-                                      label: const Text('Sửa chỉ số', style: TextStyle(fontSize: 11)),
-                                      onPressed: () => _showEditMealStatsDialog(meal, () => setEditorState(() {})),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
+                              ],
                             ],
                           ),
                         );
@@ -2242,12 +2706,42 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                       ),
                       icon: const Icon(Icons.add, size: 16, color: AppColors.primary),
                       label: Text('Thêm món vào ${currentDay['dayName']}', style: const TextStyle(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.bold)),
-                      onPressed: () {
+                      onPressed: () async {
+                        final selectedSlot = await showModalBottomSheet<String>(
+                          context: ctx,
+                          backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
+                          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+                          builder: (slotCtx) => SafeArea(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Chọn bữa muốn thêm món (${currentDay['dayName']})',
+                                    style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 15),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  ...['Bữa Sáng', 'Bữa Trưa', 'Bữa Tối', 'Bữa Phụ'].map((slot) => ListTile(
+                                    dense: true,
+                                    leading: const Icon(Icons.restaurant_menu_rounded, color: AppColors.primary, size: 18),
+                                    title: Text(slot, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                                    trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                                    onTap: () => Navigator.pop(slotCtx, slot),
+                                  )),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                        if (selectedSlot == null) return;
                         _showRecipePickerModal(
                           onSelected: (newRecipe) {
                             setEditorState(() {
                               meals.add({
-                                'type': 'Bữa Phụ',
+                                'type': selectedSlot,
+                                'dishRole': 'Món thêm',
                                 'name': (newRecipe['title'] ?? newRecipe['name']).toString(),
                                 'kcal': (newRecipe['kcal'] as num?)?.toInt() ?? 350,
                                 'protein': (newRecipe['protein'] as num?)?.toInt() ?? 25,
@@ -2293,7 +2787,8 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                             final ings = m['ingredients'] as List? ?? [];
                             for (final ing in ings) {
                               if (ing is Map) {
-                                final n = (ing['name'] ?? '').toString();
+                                final rawN = (ing['name'] ?? '').toString();
+                                final n = IngredientNormalizer.canonicalizeName(rawN);
                                 final a = (ing['amount'] as num?)?.toInt() ?? 100;
                                 if (n.isNotEmpty) {
                                   ingNeeds[n] = (ingNeeds[n] ?? 0) + a;
@@ -2472,7 +2967,10 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
     );
   }
 
-  Future<void> _showRecipePickerModal({required Function(Map<String, dynamic>) onSelected}) async {
+  Future<void> _showRecipePickerModal({
+    required Function(Map<String, dynamic>) onSelected,
+    Map<String, dynamic>? referenceMeal,
+  }) async {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     List<Map<String, dynamic>> allRecipes = [];
     try {
@@ -2496,30 +2994,93 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
       activeMedical: activeMedical,
     );
 
-    final combined = [...allRecipes, ...safeCurated];
+    String normTitle(Map<String, dynamic> r) {
+      final raw = (r['title'] ?? r['name'] ?? '').toString().trim();
+      return IngredientNormalizer.removeDiacritics(raw)
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+    }
+
+    String normSansParens(String norm) =>
+        norm.replaceAll(RegExp(r'\([^)]*\)'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    final String refNorm = referenceMeal != null ? normTitle(referenceMeal) : '';
+    final String refBaseNorm = refNorm.isNotEmpty ? normSansParens(refNorm) : '';
+
+    // Loại bỏ món trùng lặp và bỏ qua chính món đang cần thay thế
+    final List<Map<String, dynamic>> combined = [];
+    final Set<String> seenExact = {};
+    final Set<String> seenVariant = {};
+    for (final r in [...allRecipes, ...safeCurated]) {
+      final norm = normTitle(r);
+      if (norm.isEmpty) continue;
+      final base = normSansParens(norm);
+      if (refNorm.isNotEmpty && (norm == refNorm || (base.isNotEmpty && base == refBaseNorm))) {
+        continue;
+      }
+      final int rKcal = (r['kcal'] as num?)?.toInt() ?? 400;
+      final int rPro = (r['protein'] as num?)?.toInt() ?? 30;
+      final variantKey = '$base|${rKcal}_$rPro';
+      if (seenExact.contains(norm) || seenVariant.contains(variantKey)) continue;
+      seenExact.add(norm);
+      seenVariant.add(variantKey);
+      combined.add(r);
+    }
+
+    final int? tKcal = referenceMeal != null ? ((referenceMeal['kcal'] as num?)?.toInt() ?? 400) : null;
+    final int? tPro = referenceMeal != null ? ((referenceMeal['protein'] as num?)?.toInt() ?? 30) : null;
+    final int? tCarb = referenceMeal != null ? ((referenceMeal['carbs'] as num?)?.toInt() ?? 30) : null;
+    final int? tFat = referenceMeal != null ? ((referenceMeal['fat'] as num?)?.toInt() ?? 10) : null;
+
+    double proximityScore(Map<String, dynamic> r) {
+      if (tKcal == null || tPro == null || tCarb == null || tFat == null) return 0;
+      final rKcal = (r['kcal'] as num?)?.toInt() ?? 400;
+      final rPro = (r['protein'] as num?)?.toInt() ?? 30;
+      final rCarb = (r['carbs'] as num?)?.toInt() ?? 30;
+      final rFat = (r['fat'] as num?)?.toInt() ?? 10;
+      return (rKcal - tKcal).abs() * 0.6 +
+          (rPro - tPro).abs() * 3.5 +
+          (rCarb - tCarb).abs() * 1.5 +
+          (rFat - tFat).abs() * 2.5;
+    }
+
+    bool isEquivalentMatch(Map<String, dynamic> r) {
+      if (tKcal == null) return false;
+      final rKcal = (r['kcal'] as num?)?.toInt() ?? 400;
+      final scaledThreshold = (tKcal * 0.25).round();
+      final maxDiff = scaledThreshold > 120 ? scaledThreshold : 120;
+      return (rKcal - tKcal).abs() <= maxDiff;
+    }
+
+    if (referenceMeal != null) {
+      combined.sort((a, b) => proximityScore(a).compareTo(proximityScore(b)));
+    }
+
     final searchCtrl = TextEditingController();
 
     if (!mounted) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF1E2420) : Colors.white,
+      backgroundColor: isDark ? AppColorsDark.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (pickerCtx) => StatefulBuilder(
         builder: (pickerCtx, setPickerState) {
-          final query = searchCtrl.text.toLowerCase().trim();
+          final query = IngredientNormalizer.removeDiacritics(searchCtrl.text.toLowerCase().trim());
           final displayList = query.isEmpty
               ? combined
               : combined.where((r) {
-                  final t = (r['title'] ?? r['name'] ?? '').toString().toLowerCase();
+                  final t = normTitle(r);
                   return t.contains(query);
                 }).toList();
 
           return SafeArea(
             child: Container(
-              height: MediaQuery.of(pickerCtx).size.height * 0.75,
+              height: MediaQuery.of(pickerCtx).size.height * 0.78,
               padding: const EdgeInsets.all(16),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2534,7 +3095,26 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  if (referenceMeal != null && tKcal != null) ...[
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.primary.withValues(alpha: 0.22)),
+                      ),
+                      child: Text(
+                        '✨ Đang sắp xếp món tương đương: $tKcal kcal • ${tPro}P / ${tCarb}C / ${tFat}F',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
                   TextField(
                     controller: searchCtrl,
                     decoration: InputDecoration(
@@ -2558,13 +3138,52 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                               final pro = (r['protein'] as num?)?.toInt() ?? 30;
                               final carb = (r['carbs'] as num?)?.toInt() ?? 30;
                               final fat = (r['fat'] as num?)?.toInt() ?? 10;
+                              final bool equivalent = isEquivalentMatch(r);
 
                               return Card(
                                 margin: const EdgeInsets.only(bottom: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  side: equivalent
+                                      ? BorderSide(color: AppColors.green.withValues(alpha: 0.45))
+                                      : BorderSide.none,
+                                ),
                                 child: ListTile(
-                                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                                  subtitle: Text('$kcal kcal • ${pro}g đạm • ${carb}g carb • ${fat}g béo', style: const TextStyle(fontSize: 12)),
+                                  title: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          title,
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                        ),
+                                      ),
+                                      if (equivalent) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.green.withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: const Text(
+                                            '✨ Tương đương',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppColors.green,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  subtitle: Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Text(
+                                      '$kcal kcal • ${pro}g đạm • ${carb}g carb • ${fat}g béo',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
                                   trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
                                   onTap: () {
                                     onSelected(r);
@@ -2688,7 +3307,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                     children: [
                       _buildMacroBadge('Calo TB', '$avgDailyKcal', 'kcal', AppColors.fire),
                       _buildMacroBadge('Protein', '$avgDailyPro', 'g', AppColors.primary),
-                      _buildMacroBadge('Carbs', '$avgDailyCarbs', 'g', const Color(0xFF2563EB)),
+                      _buildMacroBadge('Carbs', '$avgDailyCarbs', 'g', AppColors.info),
                       _buildMacroBadge('Fat', '$avgDailyFat', 'g', const Color(0xFFD97706)),
                     ],
                   ),
@@ -2699,9 +3318,9 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFEF4444).withValues(alpha: 0.08),
+                      color: AppColors.macroProtein.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFEF4444).withValues(alpha: 0.3)),
+                      border: Border.all(color: AppColors.macroProtein.withValues(alpha: 0.3)),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2889,43 +3508,163 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                             ],
                           ),
                         ],
+                        if (dayMap['batchPrepTask'] is Map) ...[
+                          const SizedBox(height: 6),
+                          Builder(
+                            builder: (_) {
+                              final batchTask = Map<String, dynamic>.from(dayMap['batchPrepTask'] as Map);
+                              final targetDays = (batchTask['targetDays'] as List?)?.join(', ') ?? '';
+                              final servings = (batchTask['servings'] as num?)?.toInt() ?? 1;
+                              final frozenMealsCount = (batchTask['frozenMealsCount'] as num?)?.toInt() ?? 0;
+                              return Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF00E5FF).withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFF0097A7).withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(Icons.kitchen_rounded, size: 15, color: Color(0xFF00838F)),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        '❄️ Lịch nấu mẻ Meal Prep hôm nay ($frozenMealsCount món cấp đông cho $targetDays • $servings phần)',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF006064),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                         const SizedBox(height: 6),
-                        // Danh sách món trong ngày
-                        ...meals.map((m) {
-                          final meal = m as Map<String, dynamic>;
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 5,
-                                  height: 5,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.primary,
-                                    shape: BoxShape.circle,
+                        // Danh sách món trong ngày (gom nhóm theo từng bữa để hiển thị gọn 2-3 món/bữa)
+                        ...(() {
+                          final Map<String, List<Map<String, dynamic>>> groupedByMeal = {};
+                          for (final m in meals) {
+                            final meal = m as Map<String, dynamic>;
+                            final slotKey = meal['type']?.toString() ?? 'Bữa ăn';
+                            groupedByMeal.putIfAbsent(slotKey, () => []).add(meal);
+                          }
+                          return groupedByMeal.entries.map((entry) {
+                            final slotName = entry.key;
+                            final slotDishes = entry.value;
+                            if (slotDishes.length == 1) {
+                              final meal = slotDishes.first;
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 5,
+                                      height: 5,
+                                      decoration: const BoxDecoration(
+                                        color: AppColors.primary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '$slotName: ',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.onSurface),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        meal['name']?.toString() ?? '',
+                                        style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${meal['kcal']} kcal',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.fire),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+
+                            final totalSlotKcal = slotDishes.fold<int>(0, (sum, d) => sum + ((d['kcal'] as num?)?.toInt() ?? 0));
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 4, bottom: 3),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 5,
+                                        height: 5,
+                                        decoration: const BoxDecoration(
+                                          color: AppColors.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '$slotName (${slotDishes.length} món)',
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.onSurface),
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        '$totalSlotKcal kcal',
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.fire),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '${meal['type']}: ',
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.onSurface),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    meal['name']?.toString() ?? '',
-                                    style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                Text(
-                                  '${meal['kcal']} kcal',
-                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.fire),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
+                                  const SizedBox(height: 2),
+                                  ...slotDishes.map((dish) {
+                                    final role = dish['dishRole']?.toString();
+                                    return Padding(
+                                      padding: const EdgeInsets.only(left: 12, top: 2),
+                                      child: Row(
+                                        children: [
+                                          if (role != null && role.isNotEmpty) ...[
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.primary.withValues(alpha: 0.10),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                role,
+                                                style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: AppColors.primary),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 5),
+                                          ],
+                                          Expanded(
+                                            child: Text(
+                                              dish['name']?.toString() ?? '',
+                                              style: TextStyle(fontSize: 11.5, color: AppColors.onSurfaceVariant),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '${dish['kcal']} kcal',
+                                            style: TextStyle(fontSize: 10.5, color: AppColors.onSurfaceVariant),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }),
+                                ],
+                              ),
+                            );
+                          }).toList();
+                        })(),
                       ],
                     ),
                   );
@@ -3060,6 +3799,25 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                                 width: double.infinity,
                                 child: ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.primary,
+                                    foregroundColor: AppColors.onPrimary,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
+                                  icon: const Icon(Icons.add_shopping_cart_rounded, size: 19),
+                                  label: const Text(
+                                    'Thêm vào Danh sách đi chợ',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                                  ),
+                                  onPressed: () => _addShoppingListToCart(shoppingList),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
                                     backgroundColor: const Color(0xFF00B14F),
                                     foregroundColor: Colors.white,
                                     elevation: 0,
@@ -3180,7 +3938,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                           ),
                           icon: const Icon(Icons.tune_rounded, size: 16),
                           label: const Text('Tùy chọn lại', style: TextStyle(fontSize: 11.5)),
-                          onPressed: () => _showMealPrepOptionsSheet(targetMealPlanMsg: msg),
+                          onPressed: () => _startMealPlanInteractiveQuestionnaire('Lên lịch Meal Prep theo mục tiêu'),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -3208,7 +3966,7 @@ class _NutriGymChatbotScreenState extends State<NutriGymChatbotScreen> with Sing
                       width: double.infinity,
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFEF4444),
+                          foregroundColor: AppColors.macroProtein,
                           side: const BorderSide(color: Color(0xFFEF4444), width: 1.2),
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 
 class PrimaryButton extends StatefulWidget {
@@ -28,6 +29,7 @@ class _PrimaryButtonState extends State<PrimaryButton> {
           onTapDown: (_) => setState(() => _isPressed = true),
           onTapUp: (_) {
             setState(() => _isPressed = false);
+            HapticFeedback.mediumImpact();
             widget.onPressed();
           },
           onTapCancel: () => setState(() => _isPressed = false),

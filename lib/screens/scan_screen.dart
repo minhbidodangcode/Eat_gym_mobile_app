@@ -12,11 +12,13 @@ import '../services/ai/food_recognition_service.dart';
 import '../services/ai/ingredient_normalizer.dart';
 import '../services/ai/meal_recommendation_service.dart';
 import '../services/ai/providers/gemini_food_recognition_service.dart';
+import '../services/ai/providers/local_docker_food_recognition_service.dart';
 import '../services/api_service.dart';
 import '../services/meal_plan_service.dart';
 import '../theme/app_theme.dart';
 import 'cooking_timer_screen.dart';
 import 'meal_prep_screen.dart';
+import 'smart_fridge_screen.dart';
 
 // Nội dung chính của màn hình Quét
 class ScanScreen extends StatefulWidget {
@@ -29,7 +31,7 @@ class ScanScreen extends StatefulWidget {
 class _ScanScreenState extends State<ScanScreen> {
   bool _isFlashOn = false;
   bool _isLoading = false;
-  bool _isDishMode = false; // Chế độ quét: false = Quét nguyên liệu, true = Quét đĩa món ăn
+  final bool _isDishMode = false; // Chỉ giữ chế độ Quét nguyên liệu
   double _confidenceThreshold = 0.4;
   File? _selectedImage;
   List<Recipe> _recommendedRecipes = [];
@@ -483,27 +485,28 @@ class _ScanScreenState extends State<ScanScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   elevation: 0,
                 ),
-                onPressed: () {
+                onPressed: () async {
+                  final recipeMap = {
+                    'title': recipe.name,
+                    'name': recipe.name,
+                    'time': recipe.durationMinutes ?? 10,
+                    'cooking_time_min': recipe.durationMinutes ?? 10,
+                    'instructions': recipe.steps.join('\n'),
+                    'steps': recipe.steps,
+                    'ingredients': displayIngredients,
+                    'kcal': recipe.kcal ?? (_totalKcal > 0 ? _totalKcal : 380),
+                    'protein': recipe.protein ?? (_totalProtein > 0 ? _totalProtein.round() : 35),
+                    'carbs': recipe.carbs ?? (_totalCarbs > 0 ? _totalCarbs.round() : 35),
+                    'fat': recipe.fat ?? (_totalFat > 0 ? _totalFat.round() : 10),
+                  };
+                  final ok = await SmartFridgeScreen.ensureIngredientsBeforeCooking(context, recipeMap);
+                  if (!ok || !mounted) return;
                   Navigator.pop(context); // Đóng popup chi tiết
                   Navigator.pop(context); // Đóng popup danh sách công thức
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => CookingTimerScreen(
-                        recipe: {
-                          'title': recipe.name,
-                          'name': recipe.name,
-                          'time': recipe.durationMinutes ?? 10,
-                          'cooking_time_min': recipe.durationMinutes ?? 10,
-                          'instructions': recipe.steps.join('\n'),
-                          'steps': recipe.steps,
-                          'ingredients': displayIngredients,
-                          'kcal': recipe.kcal ?? (_totalKcal > 0 ? _totalKcal : 380),
-                          'protein': recipe.protein ?? (_totalProtein > 0 ? _totalProtein.round() : 35),
-                          'carbs': recipe.carbs ?? (_totalCarbs > 0 ? _totalCarbs.round() : 35),
-                          'fat': recipe.fat ?? (_totalFat > 0 ? _totalFat.round() : 10),
-                        },
-                      ),
+                      builder: (_) => CookingTimerScreen(recipe: recipeMap),
                     ),
                   );
                 },
@@ -614,59 +617,296 @@ class _ScanScreenState extends State<ScanScreen> {
     }
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final userId = await ApiService.getUserId() ?? 'guest';
-      final userKey = 'smart_fridge_items_$userId';
-      final jsonStr = prefs.getString(userKey);
-      List<Map<String, dynamic>> fridgeItems = [];
-      if (jsonStr != null && jsonStr.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(jsonStr);
-        fridgeItems = decoded.map((e) => Map<String, dynamic>.from(e)).toList();
-      }
-
-      int addedCount = 0;
-      for (int i = 0; i < _detectedIngredients.length; i++) {
-        final rawName = _detectedIngredients[i];
-        final details = IngredientNormalizer.getIngredientDetails(rawName);
-        final itemMap = {
-          'id': 'scan_${DateTime.now().millisecondsSinceEpoch}_$i',
-          'name': details['vi'] ?? rawName,
-          'icon': details['icon'] ?? '🥗',
-          'weight': 200,
-          'unit': 'g',
-          'compartment': details['cat'] == 'protein' ? 'freezer' : 'cool',
-          'kcalPer100g': (details['kcal'] as num?)?.toInt() ?? 100,
-          'protein': (details['protein'] as num?)?.toInt() ?? 15,
-          'carbs': (details['carbs'] as num?)?.toInt() ?? 5,
-          'fat': (details['fat'] as num?)?.toInt() ?? 3,
-          'addedAt': DateTime.now().toIso8601String(),
-        };
-
-        final existingIdx = fridgeItems.indexWhere((it) => it['name'] == itemMap['name']);
-        if (existingIdx != -1) {
-          fridgeItems[existingIdx]['weight'] = ((fridgeItems[existingIdx]['weight'] as num?)?.toInt() ?? 0) + 200;
-        } else {
-          fridgeItems.add(itemMap);
-        }
-        addedCount++;
-      }
-
-      await prefs.setString(userKey, jsonEncode(fridgeItems));
-      CameraScanContent.sessionIngredients = List<Map<String, dynamic>>.from(fridgeItems);
+      final externalItems = _detectedIngredients
+          .map((rawName) => <String, dynamic>{
+                'name': rawName,
+                'quantity': 1,
+                'gramsPerPortion': 200,
+                'weight': 200,
+                'unit': 'g',
+              })
+          .toList();
+      final addedCount = await SmartFridgeScreen.addExternalIngredients(externalItems);
+      CameraScanContent.sessionIngredients = List<Map<String, dynamic>>.from(SmartFridgeScreen.sessionIngredients);
 
       if (mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('🎉 Đã thêm $addedCount nguyên liệu quét được vào Tủ Lạnh Thông Minh!'),
             backgroundColor: const Color(0xFF16A34A),
             behavior: SnackBarBehavior.floating,
+            dismissDirection: DismissDirection.down,
+            duration: const Duration(seconds: 2),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Lỗi khi lưu vào tủ lạnh: $e')),
+        );
+      }
+    }
+  }
+
+  void _showReceiptSourcePicker() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + MediaQuery.of(ctx).padding.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Quét hóa đơn / Danh sách mua siêu thị',
+                style: GoogleFonts.inter(fontSize: 15.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Tự động bóc tách thực phẩm & khối lượng trên bill để cất vào Tủ lạnh',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: const Color(0xFFF0FDFA),
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFCCFBF1),
+                  child: Icon(Icons.camera_alt_rounded, color: Color(0xFF0F766E)),
+                ),
+                title: const Text('Chụp hóa đơn / danh sách bằng Camera', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                subtitle: const Text('Đọc tên thực phẩm & định lượng tự động', style: TextStyle(fontSize: 11.5)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickAndProcessReceipt(ImageSource.camera);
+                },
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: const Color(0xFFEFF6FF),
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFDBEAFE),
+                  child: Icon(Icons.photo_library_rounded, color: Color(0xFF2563EB)),
+                ),
+                title: const Text('Chọn ảnh hóa đơn / danh sách từ Thư viện', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                subtitle: const Text('Hỗ trợ bill WinMart, Co.opmart, Bách Hóa Xanh, giấy ghi chú...', style: TextStyle(fontSize: 11.5)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickAndProcessReceipt(ImageSource.gallery);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndProcessReceipt(ImageSource source) async {
+    final picker = ImagePicker();
+    final XFile? file = await picker.pickImage(source: source);
+    if (file == null || !mounted) return;
+
+    setState(() {
+      _selectedImage = File(file.path);
+    });
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => Center(
+        child: Card(
+          color: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(color: Colors.teal),
+                const SizedBox(height: 16),
+                Text(
+                  'AI đang đọc hóa đơn & danh sách...',
+                  style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Đang lọc nguyên liệu thực phẩm & định lượng',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    try {
+      final items = await LocalDockerFoodRecognitionService().recognizeReceiptOrShoppingList(File(file.path));
+      if (mounted) Navigator.pop(context);
+
+      if (items.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).clearSnackBars();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Không tìm thấy nguyên liệu nào trên hóa đơn. Hãy chụp rõ nét hơn nhé!'),
+              backgroundColor: AppColors.warning,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+
+      if (!mounted) return;
+      final selected = Set<int>.from(List.generate(items.length, (i) => i));
+
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.surface,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        builder: (dlgCtx) => StatefulBuilder(
+          builder: (dlgCtx, setDlgState) => SafeArea(
+            child: Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(dlgCtx).size.height * 0.78),
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + MediaQuery.of(dlgCtx).padding.bottom),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.receipt_long_rounded, color: Colors.teal),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Tìm thấy ${items.length} nguyên liệu trên hóa đơn',
+                          style: GoogleFonts.inter(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(dlgCtx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      itemBuilder: (_, idx) {
+                        final it = items[idx];
+                        final name = it['name'].toString();
+                        final qty = (it['quantity'] as num?)?.toInt() ?? 1;
+                        final gpp = (it['gramsPerPortion'] as num?)?.toInt() ?? 150;
+                        final unit = (it['unit'] ?? 'g').toString();
+                        final comp = FridgeClassifier.classify(name);
+                        final isChecked = selected.contains(idx);
+                        final amountLabel = unit == 'ml'
+                            ? '${qty * gpp}ml'
+                            : SmartFridgeScreen.formatFridgeBadge({
+                                'name': name,
+                                'quantity': qty,
+                                'gramsPerPortion': gpp,
+                                'weight': qty * gpp,
+                              });
+                        return CheckboxListTile(
+                          value: isChecked,
+                          activeColor: Colors.teal,
+                          dense: true,
+                          onChanged: (v) {
+                            setDlgState(() {
+                              if (v == true) {
+                                selected.add(idx);
+                              } else {
+                                selected.remove(idx);
+                              }
+                            });
+                          },
+                          title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                          subtitle: Text(
+                            '$amountLabel • ${comp == FridgeClassifier.freezer ? "❄️ Ngăn đông" : "🍃 Ngăn mát"}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () => Navigator.pop(dlgCtx),
+                          child: const Text('Hủy'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.teal,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: selected.isEmpty
+                              ? null
+                              : () async {
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  final selectedList = selected.map((i) => items[i]).toList();
+                                  final added = await SmartFridgeScreen.addExternalIngredients(selectedList);
+                                  CameraScanContent.sessionIngredients =
+                                      List<Map<String, dynamic>>.from(SmartFridgeScreen.sessionIngredients);
+
+                                  if (mounted) {
+                                    setState(() {
+                                      _detectedIngredients = selectedList.map((e) => e['name'].toString()).toList();
+                                    });
+                                  }
+                                  if (dlgCtx.mounted) Navigator.pop(dlgCtx);
+                                  if (mounted) {
+                                    messenger.clearSnackBars();
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        content: Text('🧾 Đã cất $added nguyên liệu từ hóa đơn vào Tủ lạnh!'),
+                                        backgroundColor: Colors.teal,
+                                        behavior: SnackBarBehavior.floating,
+                                        dismissDirection: DismissDirection.down,
+                                        duration: const Duration(seconds: 2),
+                                      ),
+                                    );
+                                  }
+                                },
+                          icon: const Icon(Icons.kitchen_outlined, size: 18),
+                          label: Text('Cất tủ (${selected.length})'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) Navigator.pop(context);
+      if (mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Lỗi đọc hóa đơn: $e'), backgroundColor: AppColors.fire),
         );
       }
     }
@@ -1484,121 +1724,6 @@ class _ScanScreenState extends State<ScanScreen> {
         child: Column(
           children: [
             const SizedBox(height: 6),
-            // Mode Switcher (Segmented Tab: 🥦 Quét nguyên liệu vs 🍽️ Quét đĩa món ăn)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          if (_isDishMode) {
-                            setState(() {
-                              _isDishMode = false;
-                              _detectedDishName = null;
-                              _detectedGrams = null;
-                              _dishSuggestion = null;
-                            });
-                          }
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: !_isDishMode
-                                ? (isDark ? const Color(0xFF0F172A) : Colors.white)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: !_isDishMode
-                                ? [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.08),
-                                      blurRadius: 4,
-                                      offset: const Offset(0, 2),
-                                    )
-                                  ]
-                                : [],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Text('🥦', style: TextStyle(fontSize: 14)),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Quét nguyên liệu',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: !_isDishMode ? FontWeight.bold : FontWeight.w600,
-                                  color: !_isDishMode
-                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                      : const Color(0xFF64748B),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          if (!_isDishMode) {
-                            setState(() {
-                              _isDishMode = true;
-                              _recommendedRecipes = [];
-                            });
-                          }
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: _isDishMode
-                                ? (isDark ? const Color(0xFF0F172A) : Colors.white)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: _isDishMode
-                                ? [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.08),
-                                      blurRadius: 4,
-                                      offset: const Offset(0, 2),
-                                    )
-                                  ]
-                                : [],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Text('🍽️', style: TextStyle(fontSize: 14)),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Quét đĩa món ăn',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: _isDishMode ? FontWeight.bold : FontWeight.w600,
-                                  color: _isDishMode
-                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                                      : const Color(0xFF64748B),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
             // AI Status Pill Bar
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
@@ -1744,20 +1869,20 @@ class _ScanScreenState extends State<ScanScreen> {
                           Expanded(
                             child: Align(
                               alignment: Alignment.centerRight,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.auto_awesome, color: Color(0xFF4B5563), size: 14),
-                                  const SizedBox(width: 4),
-                                  Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text('AI ANALYSIS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF111827))),
-                                      Text(_isLoading ? 'PROCESSING' : 'READY', style: const TextStyle(fontSize: 8, color: Color(0xFF6B7280))),
-                                    ],
-                                  ),
-                                ],
+                              child: GestureDetector(
+                                onTap: _showReceiptSourcePicker,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                                      child: const Icon(Icons.receipt_long_rounded, color: Color(0xFF0F766E), size: 20),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Text('HÓA ĐƠN', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0F766E))),
+                                  ],
+                                ),
                               ),
                             ),
                           ),

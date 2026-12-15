@@ -120,7 +120,13 @@ class NutritionAdvancedApiService {
       }),
     );
     if (response.statusCode == 201) return json.decode(response.body);
-    throw Exception('Failed to record deviation: ${response.body}');
+    throw Exception(
+      ApiService.parseApiError(
+        response.body,
+        statusCode: response.statusCode,
+        fallback: 'Không thể ghi nhận mức calo vượt chuẩn.',
+      ),
+    );
   }
 
   /// Phân bổ tự động Calo dư (bù trừ) vào 1-2 ngày tới
@@ -141,7 +147,13 @@ class NutritionAdvancedApiService {
       }),
     );
     if (response.statusCode == 201) return json.decode(response.body);
-    throw Exception('Failed to allocate compensation: ${response.body}');
+    throw Exception(
+      ApiService.parseApiError(
+        response.body,
+        statusCode: response.statusCode,
+        fallback: 'Không thể phân bổ bù trừ calo.',
+      ),
+    );
   }
 
   /// Lấy danh sách các lần lệch calo (Deviations)

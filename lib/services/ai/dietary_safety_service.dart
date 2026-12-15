@@ -125,12 +125,19 @@ class DietarySafetyService {
         if (_containsAny(allText, ['tiêu đen', 'sốt tiêu', 'ớt', 'chua cay', 'sa tế', 'chanh', 'giấm', 'chiên ngập dầu'])) {
           medicalWarnings.add('Dễ kích ứng Đau dạ dày / Trào ngược');
         }
-      } else if (m.contains('mỡ máu') || m.contains('huyết áp') || m.contains('tim mạch')) {
-        if (_containsAny(allText, ['thịt mỡ', 'bơ lạt', 'da gà', 'thịt ba chỉ', 'xúc xích', 'lạp xưởng', 'nội tạng'])) {
-          medicalWarnings.add('Hạn chế với Mỡ máu / Huyết áp');
+      } else if (m.contains('huyết áp')) {
+        if (_containsAny(allText, [
+          'nước mắm', 'xì dầu', 'nước tương', 'dưa muối', 'cá khô', 'xúc xích',
+          'lạp xưởng', 'thịt nguội', 'đồ hộp', 'muối', 'mắm ruốc', 'mắm tôm',
+        ])) {
+          medicalWarnings.add('Cần hạn chế natri / đồ mặn với Huyết áp cao');
+        }
+      } else if (m.contains('mỡ máu') || m.contains('tim mạch')) {
+        if (_containsAny(allText, ['thịt mỡ', 'bơ lạt', 'da gà', 'thịt ba chỉ', 'xúc xích', 'lạp xưởng', 'nội tạng', 'chiên ngập dầu'])) {
+          medicalWarnings.add('Hạn chế với Mỡ máu / Tim mạch');
         }
       } else if (m.contains('thận')) {
-        if (_containsAny(allText, ['nước mắm', 'xì dầu', 'nước tương', 'dưa muối', 'xúc xích', 'lạp xưởng', 'cá khô'])) {
+        if (_containsAny(allText, ['nước mắm', 'xì dầu', 'nước tương', 'dưa muối', 'xúc xích', 'lạp xưởng', 'cá khô', 'nội tạng'])) {
           medicalWarnings.add('Cần kiểm soát muối & đạm cho Bệnh lý thận');
         }
       }

@@ -1,11 +1,16 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/badges_and_report_model.dart';
 import '../services/api_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_motion.dart';
+import '../widgets/app_skeleton.dart';
+import '../widgets/app_state_view.dart';
 import '../widgets/smartwatch_health_card.dart';
+import 'recipe_search_screen.dart';
 import 'update_body_stats_screen.dart';
 
 class BodyStatsScreen extends StatefulWidget {
@@ -18,6 +23,8 @@ class BodyStatsScreen extends StatefulWidget {
 class _BodyStatsScreenState extends State<BodyStatsScreen> {
   int _selectedTabIndex = 0;
   final List<String> _tabs = ['Cân nặng', '% Mỡ', 'Số đo'];
+  bool _isLoading = true;
+  String? _errorMessage;
 
   double _weight = 70.0;
   double _initialWeight = 72.0;
@@ -27,12 +34,19 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
   String _fitnessGoal = 'Giảm mỡ';
   int _goalTimelineDays = 60;
   String _lastMeasuredDate = 'Hôm nay';
-  Map<String, int> _measurements = {
+  final Map<String, int> _measurements = {
     'Vòng ngực': 96,
     'Vòng eo': 78,
     'Vòng mông': 94,
     'Bắp tay': 32,
     'Đùi': 54,
+  };
+  final Map<String, int> _prevMeasurements = {
+    'Vòng ngực': 95,
+    'Vòng eo': 81,
+    'Vòng mông': 95,
+    'Bắp tay': 31,
+    'Đùi': 53,
   };
   List<String> _weightLabels = ['T1', 'T3', 'T5', 'T7', 'Hôm nay'];
   List<double> _weightValues = [72.0, 71.5, 71.0, 70.5, 70.0];
@@ -54,9 +68,58 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
   }
 
   Future<void> _loadData() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final profile = await ApiService.getLocalProfile() ?? await ApiService.getProfile();
+      final email = (profile?['email'] ?? await ApiService.getUserEmail() ?? '').toString().toLowerCase();
+
+      // Seed dữ liệu dùng app 1 tháng & mục tiêu Tăng cơ giảm mỡ cho tài khoản hung@eatgym.com
+      if (email == 'hung@eatgym.com' && prefs.getBool('seeded_1month_hung_v1') != true) {
+        final now = DateTime.now();
+        String fmtDate(DateTime d) =>
+            '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+        final history30d = [
+          {'measuredOn': fmtDate(now.subtract(const Duration(days: 30))), 'weightKg': 76.2, 'bodyFatPercent': 19.3},
+          {'measuredOn': fmtDate(now.subtract(const Duration(days: 24))), 'weightKg': 75.8, 'bodyFatPercent': 18.9},
+          {'measuredOn': fmtDate(now.subtract(const Duration(days: 18))), 'weightKg': 75.5, 'bodyFatPercent': 18.5},
+          {'measuredOn': fmtDate(now.subtract(const Duration(days: 12))), 'weightKg': 75.1, 'bodyFatPercent': 18.2},
+          {'measuredOn': fmtDate(now.subtract(const Duration(days: 6))), 'weightKg': 74.8, 'bodyFatPercent': 17.8},
+          {'measuredOn': fmtDate(now), 'weightKg': 74.5, 'bodyFatPercent': 17.5},
+        ];
+
+        await prefs.setString('local_body_stats_history', jsonEncode(history30d));
+        await prefs.setString('fitness_goal', 'Tăng cơ giảm mỡ');
+        await prefs.setString('user_custom_goal', 'Tăng cơ giảm mỡ');
+        await prefs.setDouble('initial_weight_kg', 76.2);
+        await prefs.setDouble('body_weight_kg', 74.5);
+        await prefs.setDouble('target_weight_kg', 72.5);
+        await prefs.setDouble('body_fat_percent', 17.5);
+        await prefs.setDouble('target_fat_percent', 14.0);
+        await prefs.setInt('goal_timeline_days', 60);
+        await prefs.setString(
+          'prev_body_measurements',
+          jsonEncode({'Vòng ngực': 95, 'Vòng eo': 81, 'Vòng mông': 95, 'Bắp tay': 31, 'Đùi': 53}),
+        );
+        await prefs.setString(
+          'body_measurements',
+          jsonEncode({'Vòng ngực': 96, 'Vòng eo': 78, 'Vòng mông': 94, 'Bắp tay': 32, 'Đùi': 54}),
+        );
+
+        if (profile != null) {
+          profile['fitnessGoal'] = 'recomp';
+          profile['targetWeightKg'] = 72.5;
+          await ApiService.saveLocalProfile(profile);
+        }
+        await prefs.setBool('seeded_1month_hung_v1', true);
+        RecipeSearchScreen.postsRevisionNotifier.value++;
+      }
 
       // 1. Fitness goal
       final savedGoal = prefs.getString('fitness_goal');
@@ -128,6 +191,15 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         for (final k in _measurements.keys) {
           if (decoded.containsKey(k)) {
             _measurements[k] = (decoded[k] as num).toInt();
+          }
+        }
+      }
+      final savedPrevMeas = prefs.getString('prev_body_measurements');
+      if (savedPrevMeas != null && savedPrevMeas.isNotEmpty) {
+        final Map<String, dynamic> decoded = jsonDecode(savedPrevMeas);
+        for (final k in _prevMeasurements.keys) {
+          if (decoded.containsKey(k)) {
+            _prevMeasurements[k] = (decoded[k] as num).toInt();
           }
         }
       }
@@ -208,8 +280,20 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         _fatValues = [_bodyFat + 1.0, _bodyFat + 0.8, _bodyFat + 0.5, _bodyFat + 0.2, _bodyFat];
       }
 
-      if (mounted) setState(() {});
-    } catch (_) {}
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage =
+              'Không thể tải dữ liệu chỉ số cơ thể. Vui lòng kiểm tra kết nối và thử lại.';
+        });
+      }
+    }
   }
 
   String get _wUnit => SettingsService.instance.unitWeightNotifier.value == 'lbs' ? 'lbs' : 'kg';
@@ -224,91 +308,129 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         SettingsService.instance.unitWeightNotifier,
       ]),
       builder: (context, _) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        final primaryAccent = SettingsService.instance.currentColor;
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        final primaryAccent = scheme.primary;
 
         return Scaffold(
-          backgroundColor: isDark ? const Color(0xFF0B0E0D) : AppColors.background,
           body: SafeArea(
             child: Column(
               children: [
                 Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Main Header matching Figma nutrigym_body_stats
-                        Row(
-                          children: [
-                            IconButton(
-                              icon: Icon(
-                                Icons.chevron_left_rounded,
-                                size: 32,
-                                color: isDark ? Colors.white : AppColors.onSurface,
-                              ),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                              tooltip: 'Quay lại',
-                              onPressed: () {
-                                if (Navigator.canPop(context)) {
-                                  Navigator.pop(context);
-                                }
-                              },
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: isDark ? primaryAccent.withValues(alpha: 0.2) : AppColors.backgroundLight,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isDark ? primaryAccent.withValues(alpha: 0.3) : AppColors.outline,
+                  child: _isLoading
+                      ? const AppCardSkeletonList(
+                          itemCount: 3,
+                          showHeaderBanner: true,
+                        )
+                      : _errorMessage != null
+                          ? AppErrorStateView(
+                              title: 'Không tải được chỉ số cơ thể',
+                              message: _errorMessage!,
+                              onRetry: _loadData,
+                            )
+                          : RefreshIndicator(
+                              onRefresh: _loadData,
+                              color: scheme.primary,
+                              child: SingleChildScrollView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.md,
+                                  vertical: AppSpacing.sm,
+                                ),
+                                child: AppEntrance(
+                                  child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    // Main Header
+                                    Row(
+                                      children: [
+                                        IconButton(
+                                          icon: Icon(
+                                            Icons.chevron_left_rounded,
+                                            size: 30,
+                                            color: scheme.onSurface,
+                                          ),
+                                          tooltip: 'Quay lại',
+                                          onPressed: () {
+                                            if (Navigator.canPop(context)) {
+                                              Navigator.pop(context);
+                                            }
+                                          },
+                                        ),
+                                        const SizedBox(width: AppSpacing.xxs),
+                                        Container(
+                                          width: 40,
+                                          height: 40,
+                                          decoration: BoxDecoration(
+                                            color: scheme.primaryContainer,
+                                            borderRadius: AppRadius.mdAll,
+                                            border: Border.all(
+                                              color: scheme.outline,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            Icons.fitness_center_rounded,
+                                            color: scheme.primary,
+                                            size: 22,
+                                          ),
+                                        ),
+                                        const SizedBox(width: AppSpacing.sm),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Vóc dáng & Chỉ số',
+                                                style: theme
+                                                    .textTheme.titleMedium
+                                                    ?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                'EatGym AI · Theo dõi tiến độ',
+                                                style:
+                                                    theme.textTheme.bodySmall,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: AppSpacing.md),
+
+                                    // Tab Bar
+                                    _buildTabBar(isDark, primaryAccent),
+                                    const SizedBox(height: AppSpacing.md),
+
+                                    // Tab Content
+                                    if (_selectedTabIndex == 0)
+                                      ..._buildWeightTabContent(
+                                        isDark,
+                                        primaryAccent,
+                                      ),
+                                    if (_selectedTabIndex == 1)
+                                      ..._buildFatTabContent(
+                                        isDark,
+                                        primaryAccent,
+                                      ),
+                                    if (_selectedTabIndex == 2)
+                                      ..._buildMeasurementsTabContent(
+                                        isDark,
+                                        primaryAccent,
+                                      ),
+                                  ],
+                                ),
                                 ),
                               ),
-                              child: Icon(
-                                Icons.fitness_center_rounded,
-                                color: isDark ? primaryAccent : AppColors.primary,
-                                size: 22,
-                              ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Vóc dáng & Chỉ số',
-                                    style: AppTypography.titleSmallBold(
-                                      color: isDark ? Colors.white : AppColors.onSurface,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'NutriGym AI · Theo dõi tiến độ',
-                                    style: AppTypography.bodySmall(
-                                      color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Tab Bar
-                        _buildTabBar(isDark, primaryAccent),
-                        const SizedBox(height: 16),
-
-                        // Tab Content - each tab builds its own full content
-                        if (_selectedTabIndex == 0) ..._buildWeightTabContent(isDark, primaryAccent),
-                        if (_selectedTabIndex == 1) ..._buildFatTabContent(isDark, primaryAccent),
-                        if (_selectedTabIndex == 2) ..._buildMeasurementsTabContent(isDark, primaryAccent),
-                      ],
-                    ),
-                  ),
                 ),
 
                 // Bottom Button
@@ -326,35 +448,47 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
   // ═══════════════════════════════════════════════════
 
   Widget _buildTabBar(bool isDark, Color primaryAccent) {
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainer,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outline,
-        ),
+        color: scheme.surfaceContainer,
+        borderRadius: AppRadius.mdAll,
+        border: Border.all(color: scheme.outline),
       ),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(AppSpacing.xxs),
       child: Row(
         children: List.generate(_tabs.length, (index) {
           final isSelected = _selectedTabIndex == index;
           return Expanded(
-            child: GestureDetector(
-              onTap: () => setState(() => _selectedTabIndex = index),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: isSelected ? (isDark ? primaryAccent : AppColors.primary) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  _tabs[index],
-                  style: AppTypography.labelSemibold(
-                    color: isSelected
-                        ? (isDark ? Colors.black : AppColors.onPrimary)
-                        : (isDark ? const Color(0xFF94A3B8) : AppColors.textMuted),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: AppRadius.smAll,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _selectedTabIndex = index);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  constraints: const BoxConstraints(
+                    minHeight: 44,
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  decoration: BoxDecoration(
+                    color: isSelected ? scheme.primary : Colors.transparent,
+                    borderRadius: AppRadius.smAll,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    _tabs[index],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: isSelected
+                          ? scheme.onPrimary
+                          : scheme.onSurfaceVariant,
+                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                    ),
                   ),
                 ),
               ),
@@ -377,7 +511,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
       const SizedBox(height: 16),
       _buildWeightStatsRow(isDark),
       const SizedBox(height: 16),
-      SmartwatchHealthCard(model: BadgesAndReportModel.instance),
+      SmartwatchHealthCard(model: BadgesAndReportModel.instance, isDark: isDark),
       const SizedBox(height: 20),
       _buildBadgesSection(isDark, primaryAccent),
       const SizedBox(height: 24),
@@ -390,7 +524,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+        color: isDark ? AppColorsDark.surface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -421,7 +555,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w600,
-                    color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -467,14 +601,14 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
               Icon(
                 diff < 0.2 ? Icons.check_circle : (isDown ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded),
                 size: 18,
-                color: diff < 0.2 ? const Color(0xFF00E676) : (isDark ? const Color(0xFF60A5FA) : Colors.blue[600]),
+                color: diff < 0.2 ? AppColorsDark.success : (isDark ? AppColorsDark.info : Colors.blue[600]),
               ),
               const SizedBox(width: 4),
               Text(
                 diff < 0.2 ? 'Đạt chuẩn mục tiêu vóc dáng' : '${_fmtW(diff)} $_wUnit đến mục tiêu',
                 style: TextStyle(
                   fontSize: 14,
-                  color: diff < 0.2 ? const Color(0xFF00E676) : (isDark ? const Color(0xFF60A5FA) : Colors.blue[600]),
+                  color: diff < 0.2 ? AppColorsDark.success : (isDark ? AppColorsDark.info : Colors.blue[600]),
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -507,7 +641,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+              color: isDark ? AppColorsDark.surface : AppColors.surface,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -530,7 +664,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                   'Tỷ lệ mỡ',
                   style: TextStyle(
                     fontSize: 13,
-                    color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -543,7 +677,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+              color: isDark ? AppColorsDark.surface : AppColors.surface,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -572,7 +706,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                   'Ngày tự nấu',
                   style: TextStyle(
                     fontSize: 13,
-                    color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -597,7 +731,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
       const SizedBox(height: 16),
       _buildNhanXetCard(isDark),
       const SizedBox(height: 16),
-      SmartwatchHealthCard(model: BadgesAndReportModel.instance),
+      SmartwatchHealthCard(model: BadgesAndReportModel.instance, isDark: isDark),
       const SizedBox(height: 20),
       _buildBadgesSection(isDark, primaryAccent),
       const SizedBox(height: 24),
@@ -608,7 +742,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
     final fatDiff = (_bodyFat - _targetFat).abs();
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+        color: isDark ? AppColorsDark.surface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -639,7 +773,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                   style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w600,
-                    color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -685,14 +819,14 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
               Icon(
                 fatDiff < 0.2 ? Icons.check_circle : Icons.trending_down,
                 size: 18,
-                color: fatDiff < 0.2 ? const Color(0xFF00E676) : (isDark ? const Color(0xFF60A5FA) : Colors.blue[600]),
+                color: fatDiff < 0.2 ? AppColorsDark.success : (isDark ? AppColorsDark.info : Colors.blue[600]),
               ),
               const SizedBox(width: 4),
               Text(
                 fatDiff < 0.2 ? 'Đang ở tỷ lệ % mỡ chuẩn gymer' : '${fatDiff.toStringAsFixed(1)}% đến mục tiêu',
                 style: TextStyle(
                   fontSize: 14,
-                  color: fatDiff < 0.2 ? const Color(0xFF00E676) : (isDark ? const Color(0xFF60A5FA) : Colors.blue[600]),
+                  color: fatDiff < 0.2 ? AppColorsDark.success : (isDark ? AppColorsDark.info : Colors.blue[600]),
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -725,7 +859,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+              color: isDark ? AppColorsDark.surface : AppColors.surface,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -748,7 +882,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                   'Khối lượng nạc',
                   style: TextStyle(
                     fontSize: 13,
-                    color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -761,7 +895,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+              color: isDark ? AppColorsDark.surface : AppColors.surface,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -784,7 +918,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                   'Khối lượng mỡ',
                   style: TextStyle(
                     fontSize: 13,
-                    color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                    color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -799,7 +933,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+        color: isDark ? AppColorsDark.surface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -823,7 +957,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
             style: TextStyle(
               fontSize: 14,
               height: 1.6,
-              color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+              color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
             ),
           ),
         ],
@@ -841,7 +975,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
       const SizedBox(height: 16),
       _buildLastMeasurementDate(isDark),
       const SizedBox(height: 16),
-      SmartwatchHealthCard(model: BadgesAndReportModel.instance),
+      SmartwatchHealthCard(model: BadgesAndReportModel.instance, isDark: isDark),
       const SizedBox(height: 20),
       _buildBadgesSection(isDark, primaryAccent),
       const SizedBox(height: 24),
@@ -850,12 +984,13 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
 
   Widget _buildMeasurementsCard(bool isDark) {
     final measurementsList = _measurements.entries.map((e) {
-      return _MeasurementData(e.key, e.value, e.value, 0);
+      final prev = _prevMeasurements[e.key] ?? e.value;
+      return _MeasurementData(e.key, e.value, prev, e.value - prev);
     }).toList();
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+        color: isDark ? AppColorsDark.surface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -884,7 +1019,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+        color: isDark ? AppColorsDark.surface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -907,7 +1042,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
             'Thời gian: $_lastMeasuredDate · Cập nhật từ đồng hồ & số đo tay',
             style: TextStyle(
               fontSize: 14,
-              color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+              color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
               height: 1.5,
             ),
           ),
@@ -922,13 +1057,13 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
     IconData? badgeIcon;
 
     if (data.change < 0) {
-      badgeColor = isDark ? const Color(0xFF60A5FA) : Colors.blue[600]!;
+      badgeColor = isDark ? AppColorsDark.info : Colors.blue[600]!;
       badgeIcon = Icons.arrow_downward;
     } else if (data.change > 0) {
-      badgeColor = isDark ? const Color(0xFFF87171) : Colors.red[500]!;
+      badgeColor = isDark ? AppColorsDark.error : Colors.red[500]!;
       badgeIcon = Icons.arrow_upward;
     } else {
-      badgeColor = isDark ? const Color(0xFF94A3B8) : AppColors.outline;
+      badgeColor = isDark ? AppColorsDark.textMuted : AppColors.outline;
       badgeIcon = null;
     }
 
@@ -954,7 +1089,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                   'Lần trước: ${data.previousValue} cm',
                   style: TextStyle(
                     fontSize: 12,
-                    color: isDark ? const Color(0xFF94A3B8) : AppColors.outline,
+                    color: isDark ? AppColorsDark.textMuted : AppColors.outline,
                   ),
                 ),
               ],
@@ -1011,7 +1146,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
   Widget _buildBadgesSection(bool isDark, Color primaryAccent) {
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+        color: isDark ? AppColorsDark.surface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -1050,7 +1185,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
             'Còn 18 ngày nữa để mở khóa huy hiệu Vàng (30 ngày)',
             style: TextStyle(
               fontSize: 13,
-              color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+              color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
             ),
           ),
         ],
@@ -1065,7 +1200,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
       decoration: BoxDecoration(
         color: earned
             ? (isDark ? primaryAccent : AppColors.primary)
-            : (isDark ? const Color(0xFF26322C) : AppColors.surfaceContainerHigh),
+            : (isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceContainerHigh),
         shape: BoxShape.circle,
         border: earned
             ? null
@@ -1079,7 +1214,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
         size: 24,
         color: earned
             ? (isDark ? Colors.black : AppColors.surface)
-            : (isDark ? const Color(0xFF64748B) : AppColors.outlineVariant),
+            : (isDark ? AppColors.textMuted : AppColors.outlineVariant),
       ),
     );
   }
@@ -1103,7 +1238,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF151B18) : AppColors.surface,
+        color: isDark ? AppColorsDark.surface : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outlineVariant,
@@ -1141,7 +1276,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                       'Hạn định $_goalTimelineDays ngày · ${_fmtW(_targetWeight)} $_wUnit (${_targetFat.toStringAsFixed(1)}% mỡ)',
                       style: TextStyle(
                         fontSize: 12,
-                        color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                        color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -1175,7 +1310,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 8,
-              backgroundColor: isDark ? const Color(0xFF26322C) : AppColors.surfaceContainerHigh,
+              backgroundColor: isDark ? AppColorsDark.surfaceVariant : AppColors.surfaceContainerHigh,
               valueColor: AlwaysStoppedAnimation<Color>(isDark ? primaryAccent : AppColors.primary),
             ),
           ),
@@ -1185,7 +1320,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
             children: [
               Text(
                 'Bắt đầu: ${_fmtW(_initialWeight)} $_wUnit',
-                style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant),
+                style: TextStyle(fontSize: 11, color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant),
               ),
               Text(
                 'Tiến độ: $progressPercent%',
@@ -1197,7 +1332,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
               ),
               Text(
                 'Đích: ${_fmtW(_targetWeight)} $_wUnit',
-                style: TextStyle(fontSize: 11, color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant),
+                style: TextStyle(fontSize: 11, color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant),
               ),
             ],
           ),
@@ -1230,7 +1365,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                 right: 20,
               ),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF191C1B) : AppColors.surface,
+                color: isDark ? AppColorsDark.surface : AppColors.surface,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
                 border: isDark ? Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.1))) : null,
               ),
@@ -1270,7 +1405,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                     const SizedBox(height: 6),
                     Text(
                       'Tùy chỉnh định hướng tập luyện và mục tiêu cân nặng theo ý bạn.',
-                      style: TextStyle(fontSize: 13, color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant),
+                      style: TextStyle(fontSize: 13, color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant),
                     ),
                     const SizedBox(height: 20),
 
@@ -1304,18 +1439,54 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                         ),
                         const SizedBox(width: 8),
                         _buildGoalOptionChip(
-                          title: 'Tăng cơ',
-                          icon: '💪',
-                          isSelected: tempGoal == 'Tăng cơ',
+                          title: 'Tăng cơ giảm mỡ',
+                          icon: '⚡',
+                          isSelected: tempGoal == 'Tăng cơ giảm mỡ',
                           isDark: isDark,
                           primaryAccent: primaryAccent,
                           onTap: () {
                             setModalState(() {
-                              tempGoal = 'Tăng cơ';
+                              tempGoal = 'Tăng cơ giảm mỡ';
+                              tempTargetWeight = double.parse((_weight - 2.0).clamp(40.0, 200.0).toStringAsFixed(1));
+                              tempTargetFat = 14.0;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        _buildGoalOptionChip(
+                          title: 'Tăng cơ sạch',
+                          icon: '💪',
+                          isSelected: tempGoal == 'Tăng cơ sạch' || tempGoal == 'Tăng cơ',
+                          isDark: isDark,
+                          primaryAccent: primaryAccent,
+                          onTap: () {
+                            setModalState(() {
+                              tempGoal = 'Tăng cơ sạch';
                               if (tempTargetWeight <= _weight) {
                                 tempTargetWeight = double.parse((_weight + 3.0).toStringAsFixed(1));
                               }
                               tempTargetFat = 16.0;
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 8),
+                        _buildGoalOptionChip(
+                          title: 'Tăng cân',
+                          icon: '🏋️',
+                          isSelected: tempGoal == 'Tăng cân / Xả cơ' || tempGoal == 'Tăng cân',
+                          isDark: isDark,
+                          primaryAccent: primaryAccent,
+                          onTap: () {
+                            setModalState(() {
+                              tempGoal = 'Tăng cân / Xả cơ';
+                              if (tempTargetWeight <= _weight) {
+                                tempTargetWeight = double.parse((_weight + 5.0).toStringAsFixed(1));
+                              }
+                              tempTargetFat = 17.5;
                             });
                           },
                         ),
@@ -1352,7 +1523,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                         ),
                         Text(
                           'Hiện tại: ${_weight.toStringAsFixed(1)} kg',
-                          style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant),
+                          style: TextStyle(fontSize: 12, color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -1360,7 +1531,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerHigh,
+                        color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(16),
                         border: isDark ? Border.all(color: Colors.white.withValues(alpha: 0.08)) : null,
                       ),
@@ -1393,7 +1564,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w600,
-                                  color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                                  color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -1425,7 +1596,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                         ),
                         Text(
                           'Hiện tại: ${_bodyFat.toStringAsFixed(1)}%',
-                          style: TextStyle(fontSize: 12, color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant),
+                          style: TextStyle(fontSize: 12, color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -1433,7 +1604,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerHigh,
+                        color: isDark ? AppColorsDark.surface : AppColors.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(16),
                         border: isDark ? Border.all(color: Colors.white.withValues(alpha: 0.08)) : null,
                       ),
@@ -1466,7 +1637,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w600,
-                                  color: isDark ? const Color(0xFF94A3B8) : AppColors.onSurfaceVariant,
+                                  color: isDark ? AppColorsDark.textMuted : AppColors.onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -1508,7 +1679,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                               decoration: BoxDecoration(
                                 color: isSel
                                     ? (isDark ? primaryAccent : AppColors.primary)
-                                    : (isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerHigh),
+                                    : (isDark ? AppColorsDark.surface : AppColors.surfaceContainerHigh),
                                 borderRadius: BorderRadius.circular(12),
                                 border: isDark && !isSel
                                     ? Border.all(color: Colors.white.withValues(alpha: 0.08))
@@ -1543,14 +1714,17 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                           await prefs.setDouble('target_weight_kg', tempTargetWeight);
                           await prefs.setDouble('target_fat_percent', tempTargetFat);
                           await prefs.setString('fitness_goal', tempGoal);
+                          await prefs.setString('user_custom_goal', tempGoal);
                           await prefs.setInt('goal_timeline_days', tempDays);
 
                           final profile = await ApiService.getLocalProfile();
                           if (profile != null) {
                             profile['targetWeightKg'] = tempTargetWeight;
-                            profile['fitnessGoal'] = tempGoal == 'Tăng cơ'
+                            profile['fitnessGoal'] = (tempGoal.contains('Tăng cơ') && !tempGoal.contains('giảm mỡ')) || tempGoal.contains('Tăng cân')
                                 ? 'bulking'
-                                : (tempGoal == 'Giảm mỡ' ? 'cutting' : 'maintenance');
+                                : (tempGoal == 'Tăng cơ giảm mỡ'
+                                    ? 'recomp'
+                                    : (tempGoal == 'Giảm mỡ' ? 'cutting' : 'maintenance'));
                             await ApiService.saveLocalProfile(profile);
                           }
 
@@ -1560,12 +1734,13 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
                             _fitnessGoal = tempGoal;
                             _goalTimelineDays = tempDays;
                           });
+                          RecipeSearchScreen.postsRevisionNotifier.value++;
 
-                          if (mounted) {
+                          if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text('Đã cập nhật mục tiêu vóc dáng thành công! 🎯'),
-                                backgroundColor: Color(0xFF00E676),
+                                backgroundColor: AppColors.success,
                                 behavior: SnackBarBehavior.floating,
                               ),
                             );
@@ -1611,7 +1786,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
           decoration: BoxDecoration(
             color: isSelected
                 ? (isDark ? primaryAccent : AppColors.primary)
-                : (isDark ? const Color(0xFF151B18) : AppColors.surfaceContainerHigh),
+                : (isDark ? AppColorsDark.surface : AppColors.surfaceContainerHigh),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: isSelected
@@ -1648,7 +1823,7 @@ class _BodyStatsScreenState extends State<BodyStatsScreen> {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0B0E0D) : AppColors.background,
+        color: isDark ? AppColorsDark.background : AppColors.background,
         border: Border(
           top: BorderSide(
             color: isDark ? Colors.white.withValues(alpha: 0.08) : AppColors.outline,
@@ -1859,7 +2034,7 @@ void _drawChart(
     ..style = PaintingStyle.fill;
 
   final dotBorderPaint = Paint()
-    ..color = isDark ? const Color(0xFF151B18) : AppColors.surface
+    ..color = isDark ? AppColorsDark.surface : AppColors.surface
     ..style = PaintingStyle.fill;
 
   for (int i = 0; i < points.length; i++) {
@@ -1873,7 +2048,7 @@ void _drawChart(
 
   // Draw X-axis labels
   final textStyle = TextStyle(
-    color: isDark ? const Color(0xFF94A3B8) : AppColors.outline,
+    color: isDark ? AppColorsDark.textMuted : AppColors.outline,
     fontSize: 12,
     fontWeight: FontWeight.w500,
   );

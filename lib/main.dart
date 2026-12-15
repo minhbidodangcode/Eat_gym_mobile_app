@@ -1,11 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:google_fonts/google_fonts.dart';
 
 import 'theme/app_theme.dart';
 
+import 'screens/cooking_mode_hub_screen.dart';
 import 'screens/cooking_timer_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/onboarding_screen.dart';
@@ -25,10 +27,16 @@ import 'services/ai/ingredient_normalizer.dart';
 import 'models/food_recognition_result.dart';
 
 import 'widgets/app_bottom_nav_bar.dart';
+import 'widgets/app_motion.dart';
+import 'widgets/shopping_cart_sheet.dart';
 
 import 'widgets/voice_ingredient_sheet.dart';
 
 import 'screens/nutrigym_chatbot_screen.dart';
+import 'screens/cooking_mode_hub_screen.dart';
+import 'screens/cooking_timer_screen.dart';
+import 'services/cooking_session_manager.dart';
+import 'widgets/cooking_floating_bubble.dart';
 
 import 'package:image_picker/image_picker.dart';
 import 'services/settings_service.dart';
@@ -217,6 +225,13 @@ Widget buildFoodIconWidget(String? icon, {double size = 22, String? name}) {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarContrastEnforced: false,
+  ));
   try {
     await NotificationService().initialize();
   } catch (e) {
@@ -248,6 +263,7 @@ class NutriGymApp extends StatelessWidget {
                   builder: (context, highContrast, child2) {
                     final primaryAccent = SettingsService.instance.currentColor;
                     return MaterialApp(
+                      navigatorKey: CookingSessionManager.navigatorKey,
                       title: 'EatGym',
                       debugShowCheckedModeBanner: false,
                       theme: AppTheme.getDynamicTheme(
@@ -262,16 +278,32 @@ class NutriGymApp extends StatelessWidget {
                       ),
                       themeMode: currentThemeMode,
                       builder: (context, child) {
-                        return GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTap: () {
-                            FocusManager.instance.primaryFocus?.unfocus();
-                          },
-                          child: MediaQuery(
-                            data: MediaQuery.of(context).copyWith(
-                              textScaler: TextScaler.linear(fontScale),
+                        final isDark = Theme.of(context).brightness == Brightness.dark;
+                        return AnnotatedRegion<SystemUiOverlayStyle>(
+                          value: SystemUiOverlayStyle(
+                            statusBarColor: Colors.transparent,
+                            systemNavigationBarColor: Colors.transparent,
+                            systemNavigationBarDividerColor: Colors.transparent,
+                            systemNavigationBarContrastEnforced: false,
+                            statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+                            systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+                          ),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onTap: () {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                            },
+                            child: MediaQuery(
+                              data: MediaQuery.of(context).copyWith(
+                                textScaler: TextScaler.linear(fontScale),
+                              ),
+                              child: Stack(
+                                children: [
+                                  child!,
+                                  const CookingFloatingBubble(),
+                                ],
+                              ),
                             ),
-                            child: child!,
                           ),
                         );
                       },
@@ -374,59 +406,75 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _currentTab = 0; // Mặc định là Tab 0: FoodBlog theo chuẩn Figma EatGym
+  final Set<int> _initializedTabs = {0};
 
-  final List<Widget> _screens = [
-    RecipeSearchScreen(key: RecipeSearchScreen.recipeScreenKey),
-    const SearchExploreScreen(),
-    const ProfileScreen(),
-    const MealPrepScreen(),
-    const SettingsScreen(),
+  late final List<Widget Function()> _screenBuilders = [
+    () => RecipeSearchScreen(key: RecipeSearchScreen.recipeScreenKey),
+    () => const SearchExploreScreen(),
+    () => const ProfileScreen(),
+    () => const MealPrepScreen(),
+    () => const SettingsScreen(),
   ];
+  final Map<int, Widget> _cachedScreens = {};
+
+  Widget _buildTab(int index) {
+    if (!_initializedTabs.contains(index)) {
+      return const SizedBox.shrink();
+    }
+    return _cachedScreens.putIfAbsent(index, () => _screenBuilders[index]());
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () {
         FocusManager.instance.primaryFocus?.unfocus();
       },
       child: Scaffold(
-        backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF6FAFF),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // 1. TOP HEADER BAR (Chuẩn EatGym Figma)
-              AppHeader(
-                currentTab: _currentTab,
-                onAvatarTap: () {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  setState(() {
-                    _currentTab = 2; // Chuyển sang Tab Hồ Sơ
-                  });
-                },
-              ),
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        body: Column(
+          children: [
+            // 1. TOP HEADER BAR (Tràn viền trên + bo tròn đáy)
+            AppHeader(
+              currentTab: _currentTab,
+              onAvatarTap: () {
+                FocusManager.instance.primaryFocus?.unfocus();
+                setState(() {
+                  _initializedTabs.add(2);
+                  _currentTab = 2; // Chuyển sang Tab Hồ Sơ
+                });
+              },
+            ),
 
-              // 2. DYNAMIC BODY (Giữ trạng thái qua IndexedStack)
-              Expanded(
+            // 2. DYNAMIC BODY (Lazy-init từng tab + bỏ padding top/bottom trùng lặp)
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                removeBottom: true,
                 child: IndexedStack(
                   index: _currentTab,
-                  children: _screens,
+                  children: List.generate(
+                    _screenBuilders.length,
+                    _buildTab,
+                  ),
                 ),
               ),
+            ),
 
-              // 3. BOTTOM NAVIGATION BAR (Chuẩn 5 Tabs EatGym Figma)
-              AppBottomNavBar(
-                selectedIndex: _currentTab,
-                onItemSelected: (index) {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  setState(() {
-                    _currentTab = index;
-                  });
-                },
-              ),
-            ],
-          ),
+            // 3. BOTTOM NAVIGATION BAR (Gọn, sát đáy + bo tròn đỉnh)
+            AppBottomNavBar(
+              selectedIndex: _currentTab,
+              onItemSelected: (index) {
+                FocusManager.instance.primaryFocus?.unfocus();
+                setState(() {
+                  _initializedTabs.add(index);
+                  _currentTab = index;
+                });
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -470,18 +518,27 @@ class AppHeader extends StatelessWidget {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final topPad = MediaQuery.paddingOf(context).top;
 
     return Container(
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF),
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(22)),
         border: Border(
           bottom: BorderSide(
             color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE0E9F2),
             width: 1.0,
           ),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
+      padding: EdgeInsets.fromLTRB(16.0, topPad + 10.0, 16.0, 12.0),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -520,7 +577,8 @@ class AppHeader extends StatelessWidget {
               if (currentTab == 2) ...[
                 Tooltip(
                   message: 'Đăng bài mới / Thêm công thức',
-                  child: GestureDetector(
+                  child: AppTapFeedback(
+                    borderRadius: AppRadius.mdAll,
                     onTap: () {
                       final recipeState = RecipeSearchScreen.recipeScreenKey.currentState;
                       if (recipeState != null) {
@@ -535,31 +593,222 @@ class AppHeader extends StatelessWidget {
                       }
                     },
                     child: Container(
-                      width: 36,
-                      height: 36,
+                      width: 44,
+                      height: 44,
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE),
-                        borderRadius: BorderRadius.circular(10),
+                        color: Theme.of(context).colorScheme.primaryContainer,
+                        borderRadius: AppRadius.mdAll,
                         border: Border.all(
-                          color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                          color: Theme.of(context).colorScheme.outline,
                           width: 1,
                         ),
                       ),
                       child: Icon(
                         Icons.add_rounded,
-                        color: isDark ? Colors.white : const Color(0xFF0F172A),
-                        size: 24,
+                        color: Theme.of(context).colorScheme.onSurface,
+                        size: 22,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: AppSpacing.xs),
               ],
 
-              // 2. Nút Chatbot AI Trợ lý
+              // 2. Nút Giỏ hàng đi chợ
+              Tooltip(
+                message: 'Giỏ hàng đi chợ',
+                child: AppTapFeedback(
+                  borderRadius: AppRadius.mdAll,
+                  onTap: () => ShoppingCartSheet.show(context),
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primaryContainer,
+                      borderRadius: AppRadius.mdAll,
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.outline,
+                        width: 1,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.shopping_cart_outlined,
+                      color: Theme.of(context).colorScheme.onSurface,
+                      size: 20,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+
+              // 2.5. Nút Trở về màn hình Nấu ăn đang nấu (nằm ngay bên trái nút Chatbot)
+              AnimatedBuilder(
+                animation: CookingSessionManager.instance,
+                builder: (context, _) {
+                  final session = CookingSessionManager.instance;
+                  final hasActive = session.hasActiveSession;
+                  final isRinging = session.hasRingingAlarms;
+                  final isRunning = session.hasRunningTimers;
+
+                  return Tooltip(
+                    message: hasActive ? 'Quay lại món đang nấu: ${session.activeRecipeTitle}' : 'Màn hình nấu ăn',
+                    child: AppTapFeedback(
+                      borderRadius: AppRadius.mdAll,
+                      onTap: () {
+                        showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                          ),
+                          builder: (sheetCtx) => SafeArea(
+                            child: SingleChildScrollView(
+                              padding: EdgeInsets.fromLTRB(
+                                20,
+                                14,
+                                20,
+                                20 + MediaQuery.of(sheetCtx).padding.bottom,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Center(
+                                    child: Container(
+                                      width: 40,
+                                      height: 4,
+                                      decoration: BoxDecoration(
+                                        color: Colors.grey.shade300,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    'Chọn chế độ nấu ăn',
+                                    style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w800),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  ListTile(
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                    tileColor: const Color(0xFFF0FDFA),
+                                    leading: const CircleAvatar(
+                                      backgroundColor: Color(0xFFCCFBF1),
+                                      child: Icon(Icons.ac_unit_rounded, color: Color(0xFF0F766E)),
+                                    ),
+                                    title: const Text(
+                                      'Nấu Meal Prep cấp đông',
+                                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                                    ),
+                                    subtitle: const Text(
+                                      'Quy đổi sống ↔ chín, tính lượng chín/hộp & chia nhiều ngày',
+                                      style: TextStyle(fontSize: 11.5),
+                                    ),
+                                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 15),
+                                    onTap: () {
+                                      Navigator.pop(sheetCtx);
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => const CookingModeHubScreen(mode: 'mealprep'),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  ListTile(
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                    tileColor: const Color(0xFFFFF7ED),
+                                    leading: const CircleAvatar(
+                                      backgroundColor: Color(0xFFFFEDD5),
+                                      child: Icon(Icons.soup_kitchen_rounded, color: Color(0xFFEA580C)),
+                                    ),
+                                    title: const Text(
+                                      'Nấu tươi',
+                                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                                    ),
+                                    subtitle: Text(
+                                      hasActive
+                                          ? 'Tiếp tục món đang nấu: ${session.activeRecipeTitle}'
+                                          : 'Chọn món đã lưu, đang nấu hoặc đã nấu với trợ lý giọng nói',
+                                      style: const TextStyle(fontSize: 11.5),
+                                    ),
+                                    trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 15),
+                                    onTap: () {
+                                      Navigator.pop(sheetCtx);
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => const CookingModeHubScreen(mode: 'fresh'),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: isRinging
+                                  ? Colors.redAccent.withValues(alpha: 0.16)
+                                  : (hasActive
+                                      ? const Color(0xFF0F766E).withValues(alpha: 0.14)
+                                      : Theme.of(context).colorScheme.surfaceContainerLow),
+                              borderRadius: AppRadius.mdAll,
+                              border: Border.all(
+                                color: isRinging
+                                    ? Colors.redAccent
+                                    : (hasActive
+                                        ? const Color(0xFF0F766E)
+                                        : Theme.of(context).colorScheme.outline),
+                                width: hasActive ? 1.4 : 1,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.soup_kitchen_rounded,
+                              color: isRinging
+                                  ? Colors.redAccent
+                                  : (hasActive
+                                      ? const Color(0xFF0F766E)
+                                      : Theme.of(context).colorScheme.onSurface),
+                              size: 20,
+                            ),
+                          ),
+                          if (isRinging || isRunning)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                width: 11,
+                                height: 11,
+                                decoration: BoxDecoration(
+                                  color: isRinging ? Colors.redAccent : const Color(0xFF16A34A),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 1.5),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: AppSpacing.xs),
+
+              // 3. Nút Chatbot AI Trợ lý
               Tooltip(
                 message: 'Trợ lý AI EatGym',
-                child: GestureDetector(
+                child: AppTapFeedback(
+                  borderRadius: AppRadius.mdAll,
                   onTap: () {
                     Navigator.push(
                       context,
@@ -567,19 +816,19 @@ class AppHeader extends StatelessWidget {
                     );
                   },
                   child: Container(
-                    width: 36,
-                    height: 36,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECF5FE),
-                      borderRadius: BorderRadius.circular(10),
+                      color: Theme.of(context).colorScheme.primaryContainer,
+                      borderRadius: AppRadius.mdAll,
                       border: Border.all(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE0E9F2),
+                        color: Theme.of(context).colorScheme.outline,
                         width: 1,
                       ),
                     ),
                     child: Icon(
                       Icons.smart_toy_outlined,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      color: Theme.of(context).colorScheme.onSurface,
                       size: 20,
                     ),
                   ),
